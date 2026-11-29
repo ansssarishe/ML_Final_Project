@@ -20,10 +20,16 @@ Repeat for the same districts to track which listings disappear or get price cut
 
 Monthly data from 2026-11-28 (203 pages, 3,758 listings) is kept in the `monthly` folders.
 
-Requirements: pandas, beautifulsoup4, lxml, requests
+Requirements: `pip install -r requirements.txt`
 
 ## Modelling (after geocoding)
-1. `python3 model/build_features.py`  cleans the `_geo.csv` files and adds distance to centre / metro / mall / park,
-   cafés within 500 m and elevation (OpenStreetMap + SRTM, cached in `data/external/`) → `data/features/`
-2. `python3 model/train.py`  compares 4 models with building-grouped 5-fold CV, saves to `data/results/<group>/`:
-   `metrics.csv`, `deals.csv` (fair price, deal score, verdict, top-3 reasons per listing), `shap_importance.png`
+1. `python3 model/air_quality.py`  downloads winter PM2.5 from OpenAQ (needs `OPENAQ_API_KEY=...` in `.env`,
+   which git ignores) → `data/external/openaq_pm25_winter.csv`
+2. `python3 model/build_features.py`  cleans the `_geo.csv` files and adds distance to centre / metro / mall / park,
+   cafés within 500 m, elevation (OpenStreetMap + SRTM) and winter PM2.5 → `data/features/`
+3. Research notebooks (run in order, from `notebooks/`):
+   - `01_eda.ipynb`            dataset overview, missing values, distributions, price drivers, air quality vs elevation
+   - `02_preprocessing.ipynb`  experiments: random vs building split, imputation, scaling, encoding, log features
+   - `03_modeling.ipynb`       10 models, randomized-search tuning, held-out test, feature ablation (does PM2.5 help?),
+                               SHAP, error analysis, calibrated deal verdicts → `data/results/`
+4. `python3 model/train.py`  quick first version of the models (kept for reference; the notebooks supersede it)

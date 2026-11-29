@@ -19,8 +19,11 @@ Location features (open data, downloaded once and cached in data/external/)
 - dist_center_km   distance to Republic Square
 - dist_metro_km    distance to the nearest metro station (OpenStreetMap)
 - dist_mall_km, dist_park_km, n_food_500m (cafés/restaurants within 500 m: how "lively" the area is)
-- elevation_m      height above sea level (SRTM via Open-Elevation): in Almaty, higher = further south,
+- elevation_m      height above sea level (SRTM 30 m): in Almaty, higher = further south,
                    closer to the mountains and cleaner winter air
+- pm25_year        yearly average PM2.5 (µg/m³) from OpenAQ stations, inverse-distance weighted over the 5 nearest
+                   (see model/air_quality.py); pm25_winter = same for Nov–Mar only (used for comparison);
+                   dist_aq_station_km = distance to the nearest station
 Listings that were only matched to a district centre get NaN for these (their coordinates are not precise
 enough); the model handles NaN.
 """
@@ -119,6 +122,27 @@ def count_within(points_latlon, targets, km):
     return tree.query_radius(np.radians(points_latlon), r=km / EARTH_KM, count_only=True)
 
 
+def idw_pm25(points_latlon, k=5, power=2):
+    """Yearly and winter PM2.5 at each point: inverse-distance-weighted mean of the k nearest OpenAQ stations,
+    plus the distance to the nearest station (how much to trust the value)."""
+    path = PROJECT / "data" / "external" / "openaq_pm25.csv"
+    n = len(points_latlon)
+    if not path.exists():
+        print("  no air-quality file yet (run model/air_quality.py) -> pm25 columns left empty")
+        return np.full(n, np.nan), np.full(n, np.nan), np.full(n, np.nan)
+    st = pd.read_csv(path)
+    tree = BallTree(np.radians(st[["lat", "lon"]].to_numpy()), metric="haversine")
+    d, idx = tree.query(np.radians(points_latlon), k=min(k, len(st)))
+    d_km = np.maximum(d * EARTH_KM, 0.05)                 # avoid dividing by ~0 next to a station
+    w = 1 / d_km ** power
+    out = []
+    for col in ["pm25_year", "pm25_winter"]:
+        v = st[col].to_numpy()[idx]
+        ok = ~np.isnan(v)
+        out.append((np.where(ok, w * v, 0)).sum(axis=1) / np.where(ok, w, 0).sum(axis=1))
+    return out[0], out[1], d_km[:, 0]
+
+
 def haversine_km(lat, lon, lat0, lon0):
     lat, lon, lat0, lon0 = map(np.radians, (lat, lon, lat0, lon0))
     a = np.sin((lat - lat0) / 2) ** 2 + np.cos(lat) * np.cos(lat0) * np.sin((lon - lon0) / 2) ** 2
@@ -179,8 +203,12 @@ def add_features(df):
         "dist_mall_km": nearest_km(pts, malls),
         "dist_park_km": nearest_km(pts, parks),
         "n_food_500m": count_within(pts, food, 0.5).astype(float),
+        "pm25_year": None,
+        "pm25_winter": None,
+        "dist_aq_station_km": None,
         "elevation_m": np.where(precise, elevations(np.where(precise[:, None], pts, 0)), np.nan),
     }
+    feats["pm25_year"], feats["pm25_winter"], feats["dist_aq_station_km"] = idw_pm25(pts)
     for name, values in feats.items():
         df[name] = np.where(precise, values, np.nan)
     df.loc[~precise, ["lat", "lon"]] = np.nan
