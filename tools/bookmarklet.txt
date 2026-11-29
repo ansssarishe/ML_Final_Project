@@ -1,0 +1,10 @@
+"Save + next" button for Safari (one click = save this Krisha results page + open the next one)
+
+1. Bookmark any page, then Bookmarks -> Edit Bookmarks, and replace its address with the line below.
+2. Name it "Save + next" and keep it in the Favorites bar.
+3. Open a krisha.kz search page and click it once per page. Files go to Downloads as krisha_arenda_p1.html (monthly) or krisha_arenda-daily_p1.html (daily).
+   Run python tools/collect_pages.py (or --watch) to file them into data/raw_pages/<daily|monthly|sale>/<date>/.
+4. For daily rent, open krisha.kz/arenda/kvartiry/almaty/ and pick «Посуточно» first; the button keeps that filter
+   when it moves to the next page.
+
+javascript:(()=>{const p=new URLSearchParams(location.search).get('page')||'1';const s=(location.pathname.split('/')[1]||'page')+(/посуточ/i.test(document.title)?'-daily':'');const b=new Blob(['<!DOCTYPE html>'+document.documentElement.outerHTML],{type:'text/html'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=`krisha_${s}_p${p}.html`;document.body.appendChild(a);a.click();setTimeout(()=>{const u=new URL(location.href);u.searchParams.set('page',+p+1);location.href=u;},800);})()

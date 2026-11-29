@@ -1,0 +1,13 @@
+# secrets
+.env
+
+# raw saved Krisha pages: large (~300 MB) and contain Krisha's page tokens; parsed CSVs are committed instead
+data/raw_pages/
+
+# python / jupyter / os
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.DS_Store
+.idea/
+.venv/
