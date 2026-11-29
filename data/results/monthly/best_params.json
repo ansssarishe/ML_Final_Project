@@ -1,0 +1,31 @@
+{
+  "Ridge": {
+    "alpha": 34.70266988650411
+  },
+  "KNN": {
+    "n_neighbors": 8,
+    "p": 2,
+    "weights": "distance"
+  },
+  "SVR (RBF)": {
+    "C": 31.428808908401084,
+    "epsilon": 0.020589728197687916,
+    "gamma": 0.002820996133514492
+  },
+  "Random Forest": {
+    "max_depth": null,
+    "max_features": 0.7,
+    "min_samples_leaf": 2,
+    "n_estimators": 587
+  },
+  "XGBoost": {
+    "colsample_bytree": 0.7316919861447446,
+    "learning_rate": 0.024309083808076216,
+    "max_depth": 4,
+    "min_child_weight": 3,
+    "n_estimators": 1220,
+    "reg_alpha": 0.06831894206766531,
+    "reg_lambda": 0.1540815563641043,
+    "subsample": 0.6020739451095947
+  }
+}

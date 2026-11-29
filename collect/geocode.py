@@ -1,16 +1,7 @@
-"""
-Add latitude/longitude to the parsed Krisha CSV using OpenStreetMap's free Nominatim service.
-
-Usage:
-    python geocode.py listings.csv listings_geo.csv
-
-- Nominatim's rules: max 1 request per second and a real User-Agent. The script follows them,
-  so ~2,000 unique addresses take about 35 minutes. Put your email in USER_AGENT below.
-- Results are cached in geocode_cache.json, so re-runs (and next week's snapshot) only look up
-  new addresses.
-- If a full address isn't found, it retries with just the street name + district,
-  and marks how precise the match was in the column `geo_precision`.
-"""
+# adds lat / lon to the parsed csv with openstreetmap nominatim (free)
+# usage: python collect/geocode.py listings.csv listings_geo.csv
+# nominatim allows 1 request per second, results are cached in geocode_cache.json so reruns are fast
+# if the full address is not found it tries street + district, then only the district (geo_precision column)
 import json
 import re
 import sys
@@ -20,8 +11,8 @@ from pathlib import Path
 import pandas as pd
 import requests
 
-USER_AGENT = "almaty-housing-student-project (ansar.anas.2005@gmail.com)"   # <- change this
-CACHE_FILE = Path("geocode_cache.json")
+USER_AGENT = "almaty-housing-student-project (ansar.anas.2005@gmail.com)"
+CACHE_FILE = Path(__file__).resolve().parent.parent / "geocode_cache.json"
 URL = "https://nominatim.openstreetmap.org/search"
 # rough box around Almaty, so results from other cities are rejected
 ALMATY_BOX = dict(lat_min=43.10, lat_max=43.45, lon_min=76.70, lon_max=77.15)
@@ -91,5 +82,5 @@ def main(inp, out):
 
 if __name__ == "__main__":
     if len(sys.argv) != 3:
-        sys.exit(__doc__)
+        sys.exit("usage: python collect/geocode.py listings.csv listings_geo.csv")
     main(sys.argv[1], sys.argv[2])

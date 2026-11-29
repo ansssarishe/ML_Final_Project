@@ -1,21 +1,7 @@
-"""
-Collect the pages you saved with the "Save + next" button, file them, and parse them in one go.
-
-Usage (from the project folder):
-    python tools/collect_pages.py            # snapshot = today
-    python tools/collect_pages.py --snapshot 2026-12-05
-    python tools/collect_pages.py --watch    # keep running while you click; files are moved as they arrive
-
-What it does:
-1. Moves every saved Krisha results page from ~/Downloads into data/raw_pages/<group>/<snapshot>/ and names it
-   krisha_<section>_p<page>.html. <group> is read from the page: daily (посуточно), monthly (помесячно)
-   or sale (prodazha), so daily and monthly pages never mix. Works with the "Save + next" button AND with plain Cmd+S saves
-   ("Страница 2 | Аренда квартир ... – объявления на Крыше.html"): section and page are read from inside the file.
-   If a page is already there, the extra copy is left in Downloads.
-2. Reports which page numbers you have and which are missing for each section (arenda / prodazha),
-   so you know where to continue.
-3. Runs the parser for each group and writes data/processed/<group>/listings_<snapshot>.csv.
-"""
+# moves the pages saved with the "Save + next" button from ~/Downloads into the project and parses them
+# usage: python collect/collect_pages.py            (snapshot = today)
+#        python collect/collect_pages.py --watch    (keeps moving files while you click, ctrl+c to stop)
+# pages go to data/raw_pages/<daily|monthly|sale>/<date>/, csv to data/processed/<group>/listings_<date>.csv
 import argparse
 import json
 import re
@@ -48,7 +34,7 @@ def group_of(section, html):
 
 
 def page_id(path):
-    """Return (group, section, page) for a saved Krisha search page, or None if it isn't one."""
+    # return (group, section, page) for a saved Krisha search page, or None if it isn't one
     try:
         html = path.read_text(encoding="utf-8", errors="ignore")
     except OSError:
@@ -66,8 +52,7 @@ def page_id(path):
 
 
 def file_into(f, raw_root, snapshot):
-    """Move or rename one saved page to raw_root/<group>/<snapshot>/krisha_<section>_p<page>.html.
-    Returns 'moved', 'dup' or None."""
+    # move or rename one saved page to raw_root/<group>/<snapshot>/krisha_<section>_p<page>.html
     pid = page_id(f)
     if not pid:
         return None
@@ -152,7 +137,7 @@ def main():
         report(group, dest)
         out = PROJECT / "data" / "processed" / group / f"listings_{a.snapshot}.csv"
         out.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run([sys.executable, str(PROJECT / "parser" / "krisha_parser.py"),
+        subprocess.run([sys.executable, str(PROJECT / "collect" / "parse_pages.py"),
                         str(dest), str(out), "--snapshot", a.snapshot], check=False)
 
 

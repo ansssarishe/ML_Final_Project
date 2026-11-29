@@ -1,35 +1,23 @@
-# Almaty listing deal checker — ML final project
+# Almaty rent deal checker — ML final project
 
-## Data collection workflow
-1. In Safari, open a krisha.kz search page and click the "Save + next" button (see `tools/bookmarklet.txt`) once per page.
-   - Daily rent: open https://krisha.kz/arenda/kvartiry/almaty/ and pick «Посуточно» first.
-   - Monthly rent: https://krisha.kz/arenda/kvartiry/almaty/ (default «Помесячно»).
-2. File and parse: `python tools/collect_pages.py` (or `--watch` while you click; `--snapshot YYYY-MM-DD` for another date).
-   Each page goes to `data/raw_pages/<daily|monthly|sale>/<date>/` (read from inside the page), and the parser writes
-   `data/processed/<daily|monthly|sale>/listings_<date>.csv`.
-3. Geocode, for example daily:
-   `python parser/geocode.py data/processed/daily/listings_2026-11-28.csv data/processed/daily/listings_2026-11-28_geo.csv`
-
-Repeat for the same districts to track which listings disappear or get price cuts.
+Predicts a fair rent for Almaty apartments listed on krisha.kz and says if a listing is a good deal, fair, overpriced or suspicious.
+Two markets are modelled separately: daily rent (₸ per night) and monthly rent (₸ per month).
+Results and discussion are in `REPORT.md`.
 
 ## Folders
-- `data/raw_pages/monthly/`, `daily/`, `sale/`  saved HTML pages (input), one subfolder per snapshot date
-- `data/processed/monthly/`, `daily/`, `sale/`  CSVs produced by the parser/geocoder (column `rent_period`: day / month)
-- `parser/`  krisha_parser.py, geocode.py, krisha_pipeline.py (parse + geocode in one step)
-- `tools/`   Safari bookmarklet, collect_pages.py
+- `collect/` getting the listings: Safari bookmarklet, `collect_pages.py`, `parse_pages.py`, `geocode.py`
+- `src/` `features.py` (cleaning + location features), `air_quality.py` (OpenAQ PM2.5), `utils.py` (shared by notebooks)
+- `notebooks/` `01_eda`, `02_preprocessing`, `03_models`
+- `data/raw_pages/` saved html pages (not in git, too big)
+- `data/processed/` parsed + geocoded csv
+- `data/external/` OpenStreetMap, elevation, OpenAQ and BNS data
+- `data/features/` model-ready csv
+- `data/results/` scores, tuned parameters, SHAP plot, `deals.csv` with a verdict for every listing
 
-Monthly data from 2026-11-28 (203 pages, 3,758 listings) is kept in the `monthly` folders.
-
-Requirements: `pip install -r requirements.txt`
-
-## Modelling (after geocoding)
-1. `python3 model/air_quality.py`  downloads winter PM2.5 from OpenAQ (needs `OPENAQ_API_KEY=...` in `.env`,
-   which git ignores) → `data/external/openaq_pm25_winter.csv`
-2. `python3 model/build_features.py`  cleans the `_geo.csv` files and adds distance to centre / metro / mall / park,
-   cafés within 500 m, elevation (OpenStreetMap + SRTM) and winter PM2.5 → `data/features/`
-3. Research notebooks (run in order, from `notebooks/`):
-   - `01_eda.ipynb`            dataset overview, missing values, distributions, price drivers, air quality vs elevation
-   - `02_preprocessing.ipynb`  experiments: random vs building split, imputation, scaling, encoding, log features
-   - `03_modeling.ipynb`       10 models, randomized-search tuning, held-out test, feature ablation (does PM2.5 help?),
-                               SHAP, error analysis, calibrated deal verdicts → `data/results/`
-4. `python3 model/train.py`  quick first version of the models (kept for reference; the notebooks supersede it)
+## Run
+1. `pip install -r requirements.txt`, put `OPENAQ_API_KEY=...` in `.env`
+2. In Safari open krisha.kz rent search (pick «Посуточно» or «Помесячно») and click "Save + next" on every page (`collect/bookmarklet.txt`)
+3. `python collect/collect_pages.py` moves the pages into `data/raw_pages/` and parses them
+4. `python collect/geocode.py data/processed/daily/listings_2026-11-28.csv data/processed/daily/listings_2026-11-28_geo.csv` (same for monthly, takes ~1 h each)
+5. `python src/air_quality.py`, then `python src/features.py`
+6. Run the notebooks in order

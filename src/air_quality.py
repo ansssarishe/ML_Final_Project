@@ -1,27 +1,12 @@
-"""
-Yearly PM2.5 for Almaty from OpenAQ, turned into one number per station.
-
-Usage (from the project folder; needs OPENAQ_API_KEY in .env):
-    python3 model/air_quality.py
-
-Steps
-1. List every OpenAQ location in the Almaty box that measures PM2.5 (AirNow, Clarity and AirGradient sensors).
-2. Download each sensor's daily averages for two 12-month windows (cached in data/external/openaq/):
-       year 1: Nov 2024 – Oct 2025   (most Clarity sensors ran then)
-       year 2: Dec 2025 – Nov 2026   (the last 12 months before the listings snapshot; most AirGradient sensors)
-3. Keep days with at least 50% hourly coverage. A station-year counts only if it has at least 9 months with
-   10+ valid days; its yearly value is the mean of its monthly means, so a station that happened to miss some
-   summer months is not biased towards the smoggy winter (or the other way round).
-4. Stations come from different years and one year can be dirtier than the other, so each station-year is
-   divided by the median of all stations in the same year (1.0 = typical for that year), averaged per station,
-   and multiplied by the latest year's citywide median to express it in µg/m³.
-5. Quality check: a station whose value is more than 4× above or below the distance-weighted mean of its
-   5 nearest neighbours is treated as a faulty sensor and dropped.
-   The heating-season (Nov–Mar) average is computed the same way and saved as pm25_winter, for comparison.
-
-Output: data/external/openaq_pm25.csv  (location_id, name, provider, lat, lon, years, n_days,
-        pm25_year, pm25_winter, neighbour_ratio)
-"""
+# yearly pm2.5 per openaq station in almaty (needs OPENAQ_API_KEY=... in .env)
+# usage: python src/air_quality.py   ->  data/external/openaq_pm25.csv
+#
+# - two 12-month windows: nov 2024 - oct 2025 (most clarity sensors) and dec 2025 - nov 2026 (airgradient)
+# - yearly value = mean of monthly means, station-year needs >= 9 months with >= 10 good days
+#   (so a sensor that missed the summer is not biased towards the smoggy winter)
+# - years can differ, so each station is divided by that year's median station and put back on the latest scale
+# - stations more than 4x off from their 5 nearest neighbours are dropped as broken sensors
+# - pm25_winter (nov-mar only) is saved too, just for comparison
 import json
 import time
 from pathlib import Path
@@ -81,7 +66,7 @@ def locations(session):
 
 
 def daily(session, sensor_id, first, last):
-    """Daily averages of one sensor for each 12-month window it was active in (cached per sensor and year)."""
+    # daily averages of one sensor for each 12-month window it was active in (cached per sensor and year)
     rows = []
     for year, (start, end) in YEARS.items():
         if not (first < end and last >= start):          # sensor was not running in that window
@@ -97,7 +82,7 @@ def daily(session, sensor_id, first, last):
 
 
 def station_values(days, months_filter=None, min_months=9):
-    """Mean of monthly means per station-year, relative to that year's median station."""
+    # mean of monthly means per station-year, relative to that year's median station
     d = days if months_filter is None else days[days["date"].dt.month.isin(months_filter)]
     monthly = d.groupby(["location_id", "year", d["date"].dt.to_period("M")])["pm25"].agg(["mean", "count"])
     monthly = monthly[monthly["count"] >= 10].reset_index()

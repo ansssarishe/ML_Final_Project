@@ -1,32 +1,14 @@
-"""
-Step 3 of the project: clean the geocoded listings and add location features.
-
-Usage (from the project folder):
-    python3 model/build_features.py                 # both daily and monthly, snapshot 2026-11-28
-    python3 model/build_features.py --snapshot 2026-12-05
-
-Input:  data/processed/<group>/listings_<snapshot>_geo.csv
-Output: data/features/<group>_<snapshot>.csv   (one row per listing, column in_training says if it is used to train)
-
-Cleaning
-- drops empty rows, rooms-in-a-flat / dorm listings, and the same flat posted twice (same building, rooms,
-  area, floor, price)
-- extreme prices (below the 1st or above the 99th percentile of price per m²) stay in the file but get
-  in_training = False, so the model is not trained on typos or fake prices; they are still scored later,
-  which is how "suspicious" listings are found
-
-Location features (open data, downloaded once and cached in data/external/)
-- dist_center_km   distance to Republic Square
-- dist_metro_km    distance to the nearest metro station (OpenStreetMap)
-- dist_mall_km, dist_park_km, n_food_500m (cafés/restaurants within 500 m: how "lively" the area is)
-- elevation_m      height above sea level (SRTM 30 m): in Almaty, higher = further south,
-                   closer to the mountains and cleaner winter air
-- pm25_year        yearly average PM2.5 (µg/m³) from OpenAQ stations, inverse-distance weighted over the 5 nearest
-                   (see model/air_quality.py); pm25_winter = same for Nov–Mar only (used for comparison);
-                   dist_aq_station_km = distance to the nearest station
-Listings that were only matched to a district centre get NaN for these (their coordinates are not precise
-enough); the model handles NaN.
-"""
+# cleans the geocoded listings and adds location features
+# usage: python src/features.py   ->  data/features/<daily|monthly>_<date>.csv
+#
+# cleaning: drop empty rows, rooms in a flat / dorms, weird areas, the same flat posted twice.
+# extreme price per m2 (outside 1-99 percentile) stays in the file with in_training = False,
+# so the model is not trained on typos but they still get scored (that is how "suspicious" works)
+#
+# location features (open data, downloaded once into data/external/):
+#   dist_center_km, dist_metro_km, dist_mall_km, dist_park_km, n_food_500m  (openstreetmap)
+#   elevation_m (srtm 30m), pm25_year / pm25_winter (openaq, idw of 5 nearest stations)
+# listings geocoded only to the district centre get NaN here, their coordinates are not real
 import argparse
 import json
 import time
@@ -46,7 +28,7 @@ OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.sy
 
 # ---------------------------------------------------------------- open data (cached)
 def overpass_points(name, selectors):
-    """Points (lat, lon, name) for OSM objects inside Almaty; areas/ways are reduced to their centre."""
+    # points (lat, lon, name) for OSM objects inside Almaty; areas/ways are reduced to their centre
     path = EXTERNAL / f"osm_{name}.json"
     if path.exists():
         return pd.DataFrame(json.loads(path.read_text(encoding="utf-8")))
@@ -86,8 +68,7 @@ def city_center():
 
 
 def elevations(coords):
-    """Elevation in metres for each (lat, lon); cached in data/external/elevation.json.
-    Source: SRTM 30 m via OpenTopoData (free: 100 points per request, 1 request per second)."""
+    # elevation in metres for each (lat, lon); cached in data/external/elevation.json
     coords = list(coords)
     path = EXTERNAL / "elevation.json"
     cache = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
@@ -123,12 +104,11 @@ def count_within(points_latlon, targets, km):
 
 
 def idw_pm25(points_latlon, k=5, power=2):
-    """Yearly and winter PM2.5 at each point: inverse-distance-weighted mean of the k nearest OpenAQ stations,
-    plus the distance to the nearest station (how much to trust the value)."""
+    # yearly and winter PM2.5 at each point: inverse-distance-weighted mean of the k nearest OpenAQ stations,
     path = PROJECT / "data" / "external" / "openaq_pm25.csv"
     n = len(points_latlon)
     if not path.exists():
-        print("  no air-quality file yet (run model/air_quality.py) -> pm25 columns left empty")
+        print("  no air-quality file yet (run src/air_quality.py) -> pm25 columns left empty")
         return np.full(n, np.nan), np.full(n, np.nan), np.full(n, np.nan)
     st = pd.read_csv(path)
     tree = BallTree(np.radians(st[["lat", "lon"]].to_numpy()), metric="haversine")

@@ -1,37 +1,16 @@
-"""
-Krisha.kz pipeline: parse saved search-result pages -> CSV -> add coordinates (OpenStreetMap Nominatim).
-
-Usage (from the project folder):
-    python parser/krisha_pipeline.py data/raw_pages/2026-11-28 data/processed/listings_2026-11-28.csv --snapshot 2026-11-28
-    python parser/krisha_pipeline.py ... --no-geocode      # parse only, skip coordinates
-
-Steps:
-1. Parse every saved .html page in the folder (rent and sale; section and page are read from the page),
-   drop promoted listings that repeat across pages.
-2. Geocode each unique (street address, district) via Nominatim: max 1 request/second, results cached in
-   geocode_cache.json in the project folder, so re-runs and next week's snapshot only look up new addresses.
-   Adds lat, lon and geo_precision (house / street / district).
-3. Save one CSV (utf-8-sig, so Excel shows Cyrillic correctly).
-"""
+# parses the krisha search pages saved from the browser into one csv
+# usage: python collect/parse_pages.py data/raw_pages/daily/2026-11-28 out.csv --snapshot 2026-11-28
+# works for rent (daily / monthly) and sale pages, section and period are read from inside the page
 import argparse
 import json
 import re
 import sys
-import time
 from datetime import date
 from pathlib import Path
 
 import pandas as pd
-import requests
 from bs4 import BeautifulSoup
 
-PROJECT = Path(__file__).resolve().parent.parent
-
-# ---------------------------------------------------------------- settings
-USER_AGENT = "almaty-housing-student-project (ansar.anas.2005@gmail.com)"
-CACHE_FILE = PROJECT / "geocode_cache.json"
-
-# ================================================================ 1. PARSING
 MONTHS = {"янв": 1, "фев": 2, "мар": 3, "апр": 4, "мая": 5, "май": 5, "июн": 6,
           "июл": 7, "авг": 8, "сен": 9, "окт": 10, "ноя": 11, "дек": 12}
 
@@ -81,7 +60,7 @@ def parse_date(text, snapshot):
 
 
 def rent_period(html, section):
-    """'day' for посуточно pages, 'month' for помесячно, None for sale pages."""
+    # 'day' for посуточно pages, 'month' for помесячно, None for sale pages
     if section != "arenda":
         return None
     m = re.search(r"<title>(.*?)</title>", html, re.S)
@@ -94,7 +73,7 @@ def rent_period(html, section):
 
 
 def page_meta(html):
-    """Read the JSON Krisha embeds in the page: section, page number, promoted ids."""
+    # read the JSON Krisha embeds in the page: section, page number, promoted ids
     i = html.find("window.data = ")
     if i < 0:
         return {}
@@ -202,96 +181,17 @@ def parse_folder(folder, snapshot):
     return df
 
 
-# ================================================================ 2. GEOCODING
-URL = "https://nominatim.openstreetmap.org/search"
-# rough box around Almaty, so results from other cities are rejected
-ALMATY_BOX = dict(lat_min=43.10, lat_max=43.45, lon_min=76.70, lon_max=77.15)
-
-
-def normalise(addr):
-    a = addr or ""
-    a = re.sub(r"\bмкр\.?\s*№?\s*", "микрорайон ", a)
-    a = re.sub(r"\bул\.?\s*", "", a)
-    a = re.sub(r"\s+к\.?\s*\d+\b|к\d+\b", "", a, flags=re.IGNORECASE)   # drop корпус suffixes like "К. 5"
-    return a.strip(" ,")
-
-
-def query(q, session):
-    r = session.get(URL, params={"q": q, "format": "json", "limit": 1,
-                                 "countrycodes": "kz", "accept-language": "ru"}, timeout=20)
-    time.sleep(1.1)
-    if r.status_code != 200 or not r.json():
-        return None
-    lat, lon = float(r.json()[0]["lat"]), float(r.json()[0]["lon"])
-    b = ALMATY_BOX
-    if not (b["lat_min"] <= lat <= b["lat_max"] and b["lon_min"] <= lon <= b["lon_max"]):
-        return None
-    return lat, lon
-
-
-def geocode(street_address, district, session, cache):
-    key = f"{street_address}|{district}"
-    if key in cache:
-        return cache[key]
-    addr = normalise(street_address)
-    street_only = re.sub(r"\s+\d+\S*$", "", addr)       # "Розыбакиева 320" -> "Розыбакиева"
-    attempts = [(f"{addr}, Алматы", "house"),
-                (f"{street_only}, {district} район, Алматы", "street"),
-                (f"{district} район, Алматы", "district")]
-    result = {"lat": None, "lon": None, "geo_precision": None}
-    for q, precision in attempts:
-        if not q.strip(", ").replace("Алматы", "").strip(" ,"):
-            continue
-        hit = query(q, session)
-        if hit:
-            result = {"lat": hit[0], "lon": hit[1], "geo_precision": precision}
-            break
-    cache[key] = result
-    return result
-
-
-def add_coordinates(df):
-    cache = json.loads(CACHE_FILE.read_text(encoding="utf-8")) if CACHE_FILE.exists() else {}
-    session = requests.Session()
-    session.headers["User-Agent"] = USER_AGENT
-    pairs = df[["street_address", "district"]].fillna("").drop_duplicates()
-    todo = [(a, d) for a, d in pairs.itertuples(index=False) if f"{a}|{d}" not in cache]
-    print(f"\nGeocoding: {len(pairs)} unique addresses, {len(todo)} new "
-          f"(~{len(todo) * 1.2 / 60:.0f} min at most), rest from cache")
-    for n, (addr, dist) in enumerate(todo, 1):
-        geocode(addr, dist, session, cache)
-        if n % 25 == 0:
-            CACHE_FILE.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
-            print(f"  {n}/{len(todo)} done")
-    CACHE_FILE.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
-    keys = df["street_address"].fillna("") + "|" + df["district"].fillna("")
-    geo = pd.DataFrame([cache.get(k, {"lat": None, "lon": None, "geo_precision": None}) for k in keys],
-                       index=df.index)
-    df = pd.concat([df.drop(columns=["lat", "lon", "geo_precision"], errors="ignore"), geo], axis=1)
-    print(df["geo_precision"].value_counts(dropna=False).to_string())
-    return df
-
-
-# ================================================================ 3. RUN
 def main():
-    ap = argparse.ArgumentParser(description="Parse saved Krisha pages and add coordinates.")
-    ap.add_argument("folder", help="folder with saved .html pages of one snapshot")
-    ap.add_argument("output", help="output CSV path")
-    ap.add_argument("--snapshot", default=str(date.today()), help="date the pages were saved (YYYY-MM-DD)")
-    ap.add_argument("--no-geocode", action="store_true", help="skip the coordinates step")
+    ap = argparse.ArgumentParser()
+    ap.add_argument("folder")
+    ap.add_argument("output")
+    ap.add_argument("--snapshot", default=str(date.today()))
     a = ap.parse_args()
-
     df = parse_folder(a.folder, date.fromisoformat(a.snapshot))
+    df.to_csv(a.output, index=False, encoding="utf-8-sig")  # utf-8-sig so Excel shows Cyrillic
+    print(f"Saved {a.output}")
     print(df[["rooms", "area_m2", "floor", "total_floors", "price", "district", "seller_type"]]
-          .notna().sum().rename("non-empty").to_string())
-    if not a.no_geocode:
-        if "example.com" in USER_AGENT:
-            sys.exit("Put your email in USER_AGENT at the top of this file first (Nominatim's rule).")
-        df = add_coordinates(df)
-
-    Path(a.output).parent.mkdir(parents=True, exist_ok=True)
-    df.to_csv(a.output, index=False, encoding="utf-8-sig")
-    print(f"\nSaved {len(df)} rows -> {a.output}")
+          .describe(include="all").T[["count"]].rename(columns={"count": "non-empty"}))
 
 
 if __name__ == "__main__":

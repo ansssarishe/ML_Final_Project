@@ -1,7 +1,5 @@
-"""
-Shared helpers for the notebooks: feature lists, loading, the held-out test split, preprocessing and CV scoring.
-Everything that must be identical across notebooks lives here, so the numbers in different notebooks agree.
-"""
+# shared stuff for the notebooks: feature lists, loading, train/test split by building, preprocessing, metrics
+# kept in one place so all notebooks use exactly the same setup
 from pathlib import Path
 
 import numpy as np
@@ -40,7 +38,7 @@ ALL_NUM = CARD_NUM + CARD_BOOL + LOCATION + AIR
 
 
 def load(group, snapshot=SNAPSHOT):
-    """Cleaned listings with features; adds `building` (the CV group) and makes booleans 0/1."""
+    # cleaned listings with features; adds `building` (the CV group) and makes booleans 0/1
     df = pd.read_csv(PROJECT / "data" / "features" / f"{group}_{snapshot}.csv")
     df["building"] = df["street_address"].fillna("?") + "|" + df["district"].fillna("?")
     for c in CARD_BOOL + ["in_training"]:
@@ -50,8 +48,7 @@ def load(group, snapshot=SNAPSHOT):
 
 
 def train_test(df, test_size=0.2):
-    """Held-out test set: 20% of *buildings* (never seen during model selection or tuning).
-    Only rows with in_training=True (no extreme prices) are used."""
+    # held-out test set: 20% of *buildings* (never seen during model selection or tuning)
     d = df[df["in_training"]].reset_index(drop=True)
     tr, te = next(GroupShuffleSplit(n_splits=1, test_size=test_size, random_state=SEED)
                   .split(d, groups=d["building"]))
@@ -68,9 +65,7 @@ SKEWED = ["area_m2", "dist_center_km", "dist_metro_km", "dist_mall_km", "dist_pa
 
 
 def preprocessor(numeric, scale=True):
-    """Chosen in notebook 02.
-    Numbers: log1p for the skewed ones, median imputation with a missing-value indicator, RobustScaler
-    (median / IQR) when the model needs comparable scales. Categories: one-hot."""
+    # chosen in notebook 02
     skewed = [c for c in numeric if c in SKEWED]
     other = [c for c in numeric if c not in SKEWED]
     def steps(log):
@@ -87,7 +82,7 @@ def preprocessor(numeric, scale=True):
 
 
 def scores(y_log, pred_log):
-    """Metrics in tenge (after undoing the log) and R² on the log scale."""
+    # metrics in tenge (after undoing the log) and R² on the log scale
     price, pred = np.exp(y_log), np.exp(pred_log)
     ape = np.abs(pred - price) / price
     return {"MAE ₸": np.abs(pred - price).mean(),
@@ -98,7 +93,7 @@ def scores(y_log, pred_log):
 
 
 def oof_predict(model, X, y, splits):
-    """Out-of-fold predictions: each row is predicted by a model that did not see its building."""
+    # out-of-fold predictions: each row is predicted by a model that did not see its building
     from sklearn.base import clone
     pred = np.zeros(len(y))
     for tr, va in splits:
