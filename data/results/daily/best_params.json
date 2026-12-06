@@ -3,7 +3,7 @@
     "alpha": 45.70563099801453
   },
   "KNN": {
-    "n_neighbors": 16,
+    "n_neighbors": 17,
     "p": 2,
     "weights": "distance"
   },
@@ -13,19 +13,19 @@
     "gamma": 0.022096526145513846
   },
   "Random Forest": {
-    "max_depth": null,
-    "max_features": 0.7,
-    "min_samples_leaf": 2,
-    "n_estimators": 587
+    "max_depth": 16,
+    "max_features": 0.5,
+    "min_samples_leaf": 3,
+    "n_estimators": 414
   },
   "XGBoost": {
-    "colsample_bytree": 0.6550935246947469,
-    "learning_rate": 0.018643967651835444,
-    "max_depth": 6,
-    "min_child_weight": 6,
-    "n_estimators": 1002,
-    "reg_alpha": 0.33639871159587903,
-    "reg_lambda": 1.083671748925799,
-    "subsample": 0.7580600944007257
+    "colsample_bytree": 0.46653449248709883,
+    "learning_rate": 0.03728979253366901,
+    "max_depth": 5,
+    "min_child_weight": 7,
+    "n_estimators": 863,
+    "reg_alpha": 0.04895834359555105,
+    "reg_lambda": 3.984771085017744,
+    "subsample": 0.6557325817623503
   }
 }

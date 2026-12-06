@@ -26,6 +26,15 @@ CAT = ["district", "seller_type"]
 LOCATION = ["lat", "lon", "dist_center_km", "dist_metro_km", "dist_mall_km", "dist_park_km", "n_food_500m",
             "elevation_m"]
 AIR = ["pm25_year"]
+# tourist features (src/location.py); tourist_score itself is not a model input, it is a summary for people
+# TOURIST comes from OpenStreetMap, TWOGIS from the 2GIS API (collect/twogis.py)
+TOURIST = ["n_sights_1km", "n_local_food_1km", "n_nightlife_1km", "n_hotels_1km", "dist_top_sight_km",
+           "dist_medeu_km", "dist_airport_km"]
+TWOGIS = ["tg_food_1km", "tg_food_rating", "tg_food_reviews", "tg_local_food_1km", "tg_hotels_1km",
+          "tg_hotels_rating", "pt_center_min", "pt_airport_min", "pt_station_min", "pt_business_min",
+          "car_airport_min", "car_medeu_min", "car_business_min", "walk_center_min"]
+# not used: rush_business_min / traffic_penalty_min. 2GIS gave the 8:30 trip as faster than the noon one in 75% of
+# cells, so the demo API most likely ignored start_time and used live traffic at request time for both
 
 FEATURE_SETS = {
     "card": CARD_NUM + CARD_BOOL,
@@ -33,7 +42,11 @@ FEATURE_SETS = {
     "card + location + PM2.5": CARD_NUM + CARD_BOOL + LOCATION + AIR,
     "card + location − elevation + PM2.5": CARD_NUM + CARD_BOOL + [c for c in LOCATION if c != "elevation_m"] + AIR,
     "card + location + winter PM2.5": CARD_NUM + CARD_BOOL + LOCATION + ["pm25_winter"],
+    "card + location + PM2.5 + tourist": CARD_NUM + CARD_BOOL + LOCATION + AIR + TOURIST,
+    "card + location + PM2.5 + tourist + 2GIS": CARD_NUM + CARD_BOOL + LOCATION + AIR + TOURIST + TWOGIS,
 }
+# what the final model (src/train.py, the api) uses; columns that are not in the data are skipped
+FINAL_FEATURES = "card + location + PM2.5 + tourist + 2GIS"
 ALL_NUM = CARD_NUM + CARD_BOOL + LOCATION + AIR
 
 
@@ -61,7 +74,9 @@ def cv_splits(train, k=5):
 
 # right-skewed counts and distances: log1p before scaling helps the linear / distance-based models (notebook 02)
 SKEWED = ["area_m2", "dist_center_km", "dist_metro_km", "dist_mall_km", "dist_park_km", "n_food_500m",
-          "listings_in_building", "n_photos"]
+          "listings_in_building", "n_photos", "n_sights_1km", "n_local_food_1km", "n_nightlife_1km",
+          "n_hotels_1km", "dist_top_sight_km", "tg_food_1km", "tg_food_reviews", "tg_local_food_1km",
+          "tg_hotels_1km"]
 
 
 def preprocessor(numeric, scale=True):

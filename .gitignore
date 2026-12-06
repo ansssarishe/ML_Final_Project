@@ -11,3 +11,12 @@ __pycache__/
 .DS_Store
 .idea/
 .venv/
+
+# trained models: made by src/train.py (and inside the docker image)
+models/
+
+# raw 2GIS API answers (collect/twogis.py); only derived twogis_grid.csv / twogis_geocode.json are used
+data/external/2gis_raw/
+
+# MLflow tracking database, logged artifacts and downloaded champion models (python run.py)
+mlflow_data/

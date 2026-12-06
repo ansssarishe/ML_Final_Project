@@ -1,3 +1,6 @@
+> **Older working notes** (numbers from the first run, before the tourist / 2GIS features). The final report with
+> the current results is `report/report.pdf`; the notebooks are the source of truth.
+
 # Is this Almaty listing worth it? — results report
 
 ML final project. Snapshot of krisha.kz rent listings for Almaty on **28 November 2026**.

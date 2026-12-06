@@ -1,0 +1,16 @@
+{
+ "daily": {
+  "listings": 4488,
+  "exact_geo": 4313,
+  "buildings": 1439,
+  "median_price": 18000.0,
+  "median_ppm2": 400.0
+ },
+ "monthly": {
+  "listings": 3691,
+  "exact_geo": 3452,
+  "buildings": 1797,
+  "median_price": 300000.0,
+  "median_ppm2": 6000.0
+ }
+}

@@ -13,19 +13,19 @@
     "gamma": 0.002820996133514492
   },
   "Random Forest": {
-    "max_depth": null,
-    "max_features": 0.7,
-    "min_samples_leaf": 2,
-    "n_estimators": 587
+    "max_depth": 16,
+    "max_features": 0.5,
+    "min_samples_leaf": 3,
+    "n_estimators": 414
   },
   "XGBoost": {
-    "colsample_bytree": 0.7316919861447446,
-    "learning_rate": 0.024309083808076216,
-    "max_depth": 4,
-    "min_child_weight": 3,
-    "n_estimators": 1220,
-    "reg_alpha": 0.06831894206766531,
-    "reg_lambda": 0.1540815563641043,
-    "subsample": 0.6020739451095947
+    "colsample_bytree": 0.46653449248709883,
+    "learning_rate": 0.03728979253366901,
+    "max_depth": 5,
+    "min_child_weight": 7,
+    "n_estimators": 863,
+    "reg_alpha": 0.04895834359555105,
+    "reg_lambda": 3.984771085017744,
+    "subsample": 0.6557325817623503
   }
 }

@@ -1,0 +1,42 @@
+{
+ "zenkov_cathedral": {
+  "lat": 43.2587,
+  "lon": 76.9533,
+  "source": "approximate"
+ },
+ "green_bazaar": {
+  "lat": 43.2636756,
+  "lon": 76.9551971,
+  "source": "nominatim"
+ },
+ "arbat": {
+  "lat": 43.2605,
+  "lon": 76.943,
+  "source": "approximate"
+ },
+ "kok_tobe": {
+  "lat": 43.2331024,
+  "lon": 76.9755299,
+  "source": "nominatim"
+ },
+ "medeu": {
+  "lat": 43.1571772,
+  "lon": 77.0594144,
+  "source": "nominatim"
+ },
+ "airport": {
+  "lat": 43.3556863,
+  "lon": 77.0425838,
+  "source": "nominatim"
+ },
+ "railway_station": {
+  "lat": 43.2717,
+  "lon": 76.9408,
+  "source": "approximate"
+ },
+ "esentai": {
+  "lat": 43.2176318,
+  "lon": 76.9279047,
+  "source": "nominatim"
+ }
+}

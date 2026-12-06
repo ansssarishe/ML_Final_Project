@@ -8,125 +8,21 @@
 # location features (open data, downloaded once into data/external/):
 #   dist_center_km, dist_metro_km, dist_mall_km, dist_park_km, n_food_500m  (openstreetmap)
 #   elevation_m (srtm 30m), pm25_year / pm25_winter (openaq, idw of 5 nearest stations)
+# tourist features (src/location.py): sights, local-cuisine places, nightlife and hotels within 1 km,
+#   distance to the main sights / Medeu / the airport, and a 0-100 tourist_score
+# 2GIS (if collect/twogis.py was run): better coordinates for district-level addresses, and per 1 km cell
+#   cafés/restaurants + rating, Kazakh-cuisine places, hotels + rating (tg_* columns)
 # listings geocoded only to the district centre get NaN here, their coordinates are not real
 import argparse
-import json
-import time
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import requests
-from sklearn.neighbors import BallTree
+
+from location import (TOURIST_COLS, apply_twogis_geocodes, elevations, fit_score_reference, layer_counts,
+                      location_features, tourist_rating)
 
 PROJECT = Path(__file__).resolve().parent.parent
-EXTERNAL = PROJECT / "data" / "external"
-UA = {"User-Agent": "almaty-housing-student-project"}
-EARTH_KM = 6371.0
-OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"]
-
-
-# ---------------------------------------------------------------- open data (cached)
-def overpass_points(name, selectors):
-    # points (lat, lon, name) for OSM objects inside Almaty; areas/ways are reduced to their centre
-    path = EXTERNAL / f"osm_{name}.json"
-    if path.exists():
-        return pd.DataFrame(json.loads(path.read_text(encoding="utf-8")))
-    body = "".join(f"nwr{s}(area.a);" for s in selectors)
-    q = f'[out:json][timeout:120];area["name:en"="Almaty"]["admin_level"]->.a;({body});out center;'
-    for attempt in range(6):                       # the public servers are sometimes busy (502/504/429)
-        try:
-            r = requests.post(OVERPASS[attempt % 2], data={"data": q}, headers=UA, timeout=180)
-            r.raise_for_status()
-            elements = r.json()["elements"]
-            break
-        except (requests.RequestException, ValueError) as err:
-            print(f"  overpass busy ({err.__class__.__name__}), retrying in {10 * (attempt + 1)} s")
-            time.sleep(10 * (attempt + 1))
-    else:
-        raise SystemExit(f"Could not download OSM {name} data; try again later.")
-    rows = []
-    for e in elements:
-        lat, lon = (e["lat"], e["lon"]) if "lat" in e else (e["center"]["lat"], e["center"]["lon"])
-        rows.append({"lat": lat, "lon": lon, "name": e.get("tags", {}).get("name")})
-    EXTERNAL.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
-    time.sleep(2)
-    return pd.DataFrame(rows)
-
-
-def city_center():
-    path = EXTERNAL / "center.json"
-    if not path.exists():
-        r = requests.get("https://nominatim.openstreetmap.org/search", headers=UA, timeout=30,
-                         params={"q": "Площадь Республики, Алматы", "format": "json", "limit": 1})
-        hit = r.json()[0]
-        EXTERNAL.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"lat": float(hit["lat"]), "lon": float(hit["lon"])}), encoding="utf-8")
-    c = json.loads(path.read_text(encoding="utf-8"))
-    return c["lat"], c["lon"]
-
-
-def elevations(coords):
-    # elevation in metres for each (lat, lon); cached in data/external/elevation.json
-    coords = list(coords)
-    path = EXTERNAL / "elevation.json"
-    cache = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    key = lambda lat, lon: f"{lat:.5f},{lon:.5f}"
-    todo = sorted({key(a, b) for a, b in coords} - cache.keys())
-    if todo:
-        print(f"  elevation: looking up {len(todo)} new points (~{len(todo) // 100 * 2 + 2} s)")
-    for i in range(0, len(todo), 100):
-        chunk = todo[i:i + 100]
-        for attempt in range(5):
-            r = requests.get("https://api.opentopodata.org/v1/srtm30m", params={"locations": "|".join(chunk)},
-                             headers=UA, timeout=60)
-            if r.status_code != 429:
-                break
-            time.sleep(5 * (attempt + 1))
-        r.raise_for_status()
-        for k, res in zip(chunk, r.json()["results"]):
-            cache[k] = res["elevation"]
-        path.write_text(json.dumps(cache), encoding="utf-8")
-        time.sleep(1.2)
-    return np.array([cache.get(key(a, b), np.nan) for a, b in coords], dtype=float)
-
-
-def nearest_km(points_latlon, targets):
-    tree = BallTree(np.radians(targets[["lat", "lon"]].to_numpy()), metric="haversine")
-    d, _ = tree.query(np.radians(points_latlon), k=1)
-    return d[:, 0] * EARTH_KM
-
-
-def count_within(points_latlon, targets, km):
-    tree = BallTree(np.radians(targets[["lat", "lon"]].to_numpy()), metric="haversine")
-    return tree.query_radius(np.radians(points_latlon), r=km / EARTH_KM, count_only=True)
-
-
-def idw_pm25(points_latlon, k=5, power=2):
-    # yearly and winter PM2.5 at each point: inverse-distance-weighted mean of the k nearest OpenAQ stations,
-    path = PROJECT / "data" / "external" / "openaq_pm25.csv"
-    n = len(points_latlon)
-    if not path.exists():
-        print("  no air-quality file yet (run src/air_quality.py) -> pm25 columns left empty")
-        return np.full(n, np.nan), np.full(n, np.nan), np.full(n, np.nan)
-    st = pd.read_csv(path)
-    tree = BallTree(np.radians(st[["lat", "lon"]].to_numpy()), metric="haversine")
-    d, idx = tree.query(np.radians(points_latlon), k=min(k, len(st)))
-    d_km = np.maximum(d * EARTH_KM, 0.05)                 # avoid dividing by ~0 next to a station
-    w = 1 / d_km ** power
-    out = []
-    for col in ["pm25_year", "pm25_winter"]:
-        v = st[col].to_numpy()[idx]
-        ok = ~np.isnan(v)
-        out.append((np.where(ok, w * v, 0)).sum(axis=1) / np.where(ok, w, 0).sum(axis=1))
-    return out[0], out[1], d_km[:, 0]
-
-
-def haversine_km(lat, lon, lat0, lon0):
-    lat, lon, lat0, lon0 = map(np.radians, (lat, lon, lat0, lon0))
-    a = np.sin((lat - lat0) / 2) ** 2 + np.cos(lat) * np.cos(lat0) * np.sin((lon - lon0) / 2) ** 2
-    return 2 * EARTH_KM * np.arcsin(np.sqrt(a))
 
 
 # ---------------------------------------------------------------- cleaning
@@ -168,29 +64,12 @@ def add_features(df):
                                    .transform("count")
 
     precise = df["geo_precision"].isin(["house", "street"]).to_numpy()
-    pts = df[["lat", "lon"]].to_numpy()
-
-    lat0, lon0 = city_center()
-    metro = overpass_points("metro", ['["station"="subway"]'])
-    malls = overpass_points("malls", ['["shop"="mall"]'])
-    parks = overpass_points("parks", ['["leisure"="park"]'])
-    food = overpass_points("food", ['["amenity"~"^(cafe|restaurant|fast_food)$"]'])
-    print(f"  open data: {len(metro)} metro, {len(malls)} malls, {len(parks)} parks, {len(food)} cafés/restaurants")
-
-    feats = {
-        "dist_center_km": haversine_km(df["lat"].to_numpy(), df["lon"].to_numpy(), lat0, lon0),
-        "dist_metro_km": nearest_km(pts, metro),
-        "dist_mall_km": nearest_km(pts, malls),
-        "dist_park_km": nearest_km(pts, parks),
-        "n_food_500m": count_within(pts, food, 0.5).astype(float),
-        "pm25_year": None,
-        "pm25_winter": None,
-        "dist_aq_station_km": None,
-        "elevation_m": np.where(precise, elevations(np.where(precise[:, None], pts, 0)), np.nan),
-    }
-    feats["pm25_year"], feats["pm25_winter"], feats["dist_aq_station_km"] = idw_pm25(pts)
-    for name, values in feats.items():
-        df[name] = np.where(precise, values, np.nan)
+    lat = np.where(precise, df["lat"], 0.0)
+    lon = np.where(precise, df["lon"], 0.0)
+    feats = location_features(lat, lon)
+    feats["elevation_m"] = elevations(zip(lat, lon))
+    for name in feats.columns:
+        df[name] = np.where(precise, feats[name].to_numpy(), np.nan)
     df.loc[~precise, ["lat", "lon"]] = np.nan
     return df
 
@@ -202,11 +81,23 @@ def main():
     a = ap.parse_args()
     out_dir = PROJECT / "data" / "features"
     out_dir.mkdir(parents=True, exist_ok=True)
+    print("  open data:", ", ".join(f"{n} {name}" for name, n in layer_counts().items()))
+    frames = {}
     for group in a.groups:
         src = PROJECT / "data" / "processed" / group / f"listings_{a.snapshot}_geo.csv"
-        df = add_features(clean(pd.read_csv(src), group))
+        frames[group] = add_features(clean(apply_twogis_geocodes(pd.read_csv(src)), group))
+    # tourist rating: percentiles over the listings of all groups, so daily and monthly use the same scale
+    ref = fit_score_reference(pd.concat(frames.values(), ignore_index=True))
+    print("  tourist rating inputs:", {g: cols for g, cols in ref["groups"].items()})
+    for group, df in frames.items():
+        rating = tourist_rating(df, ref)
+        for col in rating.columns:
+            df[col] = rating[col]
+        df["tourist_score"] = df["tourist_rating"] * 10     # older name, 0-100
         out = out_dir / f"{group}_{a.snapshot}.csv"
         df.to_csv(out, index=False, encoding="utf-8-sig")
+        print(f"  [{group}] tourist features filled for {df[TOURIST_COLS[0]].notna().sum()} rows, "
+              f"median tourist rating {df['tourist_rating'].median():.1f} / 10")
         print(f"  saved {len(df)} rows -> {out.relative_to(PROJECT)}\n")
 
 

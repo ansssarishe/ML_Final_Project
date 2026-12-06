@@ -9,3 +9,10 @@ xgboost
 matplotlib
 seaborn
 jupyter
+joblib
+fastapi
+uvicorn[standard]
+streamlit
+altair
+pydeck
+mlflow==3.18.0     # optional: experiment tracking + model registry (run.py starts the server)

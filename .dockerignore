@@ -1,0 +1,15 @@
+.git
+.venv
+.env
+**/__pycache__
+**/.ipynb_checkpoints
+.DS_Store
+.idea
+data/raw_pages
+data/processed
+notebooks
+test
+models
+geocode_cache.json
+data/external/2gis_raw
+mlflow_data
