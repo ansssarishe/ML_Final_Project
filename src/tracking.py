@@ -76,7 +76,8 @@ def log_market(market, out_dir, params, meta, ablation_rows, input_example, mode
                             for k, v in meta["verdict_counts"].items()})
         for r in ablation_rows:                                   # with / without tourist features (same test set)
             tag = {"card + location + PM2.5": "base", "card + location + PM2.5 + tourist": "osm",
-                   "card + location + PM2.5 + tourist + 2GIS": "osm_2gis"}.get(r["features"], "other")
+                   "card + location + PM2.5 + tourist + 2GIS": "osm_2gis",
+                   "card + location + PM2.5 + tourist + 2GIS + text": "osm_2gis_text"}.get(r["features"], "other")
             mlflow.log_metric(f"ablation_test_MAPE_pct_{tag}", r["MAPE %"])
 
         # everything the api needs, so a registered version can be served without models/

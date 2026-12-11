@@ -41,6 +41,7 @@ REASONS = {
     "Furnishing and renovation": ["kw_furnished", "kw_unfurnished", "kw_new_renovation", "kw_new_building",
                                   "kw_residential_complex", "kw_brick", "kw_panel", "kw_monolith",
                                   "kw_mountain_view", "kw_near_metro"],
+    "What the description says": ["text_price"],
     "Listing and seller": ["n_photos", "desc_len", "seller_type", "is_promoted", "has_label",
                            "listings_in_building", "kw_deposit", "kw_no_commission"],
 }
@@ -70,6 +71,9 @@ class Market:
         self.model = joblib.load(d / "model.joblib")
         self.meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
         self.listings = pd.read_csv(d / "listings.csv")
+        # description -> text_price (notebook 05); older models have no text.joblib and no text_price feature
+        self.text = (joblib.load(d / "text.joblib")
+                     if (d / "text.joblib").exists() and "text_price" in self.meta["numeric"] else None)
         self.features = self.meta["numeric"] + self.meta["categorical"]
         self.q = self.meta["thresholds_log"]
         geo = self.listings.dropna(subset=["lat", "lon"]).reset_index(drop=True)
@@ -113,6 +117,12 @@ class Market:
         if len(e):
             w = 1 / np.maximum(e["distance_km"].to_numpy(), 0.05) ** 2
             row["elevation_m"] = float((w * e["elevation_m"]).sum() / w.sum())
+        desc = (inp.get("description") or "").strip()
+        if desc:
+            row["desc_len"] = len(desc)
+        if self.text is not None:
+            # no description given -> missing -> the model uses the typical value (median imputation)
+            row["text_price"] = float(self.text.predict([desc])[0]) if desc else np.nan
         row["district"] = inp.get("district") or near["district"].mode()[0]
         row["seller_type"] = inp.get("seller_type") or "owner"
         df = pd.DataFrame([row])
@@ -203,6 +213,9 @@ class Market:
                                          ("kw_residential_complex", "residential complex"),
                                          ("kw_mountain_view", "mountain view"), ("kw_unfurnished", "unfurnished")]
                 if bool(r.get(col, False))) or "nothing special mentioned",
+            "What the description says": ("renovation, furniture, view, rules … as written in the listing"
+                                          if pd.notna(r.get("text_price")) else
+                                          "no description given: a typical one is assumed"),
             "Listing and seller": f"{r['n_photos']:.0f} photos, seller: {r['seller_type']}",
         }
         items = sorted(grouped.items(), key=lambda kv: -abs(kv[1]))[:top]
@@ -251,6 +264,34 @@ class Market:
 
     def range(self, fair):
         return fair * np.exp(self.q["good"]), fair * np.exp(self.q["overpriced"])
+
+    def bands(self, fair):
+        # asking prices where the verdict changes (for the price bar in the app)
+        return {k: round(float(fair * np.exp(v)), -1) for k, v in self.q.items()}
+
+    def reliability(self, r, has_text):
+        # typical error for similar flats, measured out-of-fold in src/train.py, plus what is missing
+        by_rooms = self.meta.get("oof_mape_by_rooms", {})
+        by_district = self.meta.get("oof_mape_by_district", {})
+        rooms = r.get("rooms")
+        key = "4+" if pd.notna(rooms) and rooms >= 4 else str(int(rooms)) if pd.notna(rooms) else "1"
+        err = by_rooms.get(key, self.meta["test_scores"]["MAPE %"])
+        notes = []
+        if key in ("3", "4+"):
+            notes.append(f"Big flats are harder to price: for {'3-room' if key == '3' else '4+ room'} flats the model is off by about "
+                         f"{err:.0f}% on average.")
+        d_err = by_district.get(str(r.get("district")))
+        if d_err and d_err > err + 3:
+            notes.append(f"In this district ({r.get('district')}) the typical error is higher: about {d_err:.0f}%.")
+            err = max(err, d_err)
+        if str(r.get("district")) == "unknown":
+            notes.append("The district is unknown, so the location is less certain.")
+        if r.get("geo_precision") == "district":
+            notes.append("The address was only found to the district, not the building.")
+        if not has_text and self.text is not None:
+            notes.append("No description given: adding the listing text makes the estimate a bit more accurate.")
+        level = "high" if err <= 15 else "medium" if err <= 22 else "low"
+        return {"level": level, "typical_error_pct": round(float(err), 1), "notes": notes}
 
 
 class Engine:
@@ -304,9 +345,12 @@ class Engine:
             price = inp.get("price")
         lo, hi = mk.range(fair)
         r0 = df.iloc[0]
+        has_text = (pd.notna(r0.get("text_price")) if known else bool((inp.get("description") or "").strip()))
         res = {
             "market": market, "unit": mk.meta["unit"],
             "fair_price": round(fair, -1), "fair_range": [round(lo, -1), round(hi, -1)],
+            "bands": mk.bands(fair),
+            "reliability": mk.reliability(r0, has_text),
             "price": price,
             "verdict": mk.verdict(price, fair) if price else None,
             "vs_fair_pct": round((price / fair - 1) * 100, 1) if price else None,
@@ -322,6 +366,8 @@ class Engine:
             om = self.markets[other]
             o_inp = {c: r0[c] for c in ["lat", "lon", "rooms", "area_m2", "floor", "total_floors", "district"]}
             o_inp.update({c: bool(r0[c]) for c in FLAGS if c in r0})
+            if isinstance(r0.get("description"), str):
+                o_inp["description"] = r0["description"]
             o_fair = float(np.exp(om.fair_log(om.make_row(o_inp))[0]))
             nightly, monthly = (fair, o_fair) if market == "daily" else (o_fair, fair)
             res["other_market"] = {"market": other, "fair_price": round(o_fair, -1),
@@ -339,6 +385,8 @@ class Engine:
             "fair_nightly": round(nightly, -1), "fair_monthly": round(monthly, -1),
             "occupancy": occupancy, "daily_income_month": round(daily_income, -1),
             "break_even_occupancy": round(monthly / (nightly * nights_per_month), 3),
+            # what to ask: below the "good deal" line it books fast, above "overpriced" it looks expensive
+            "ask_nightly": d.bands(nightly), "ask_monthly": m.bands(monthly),
             "better": "daily" if daily_income > monthly else "monthly",
             "difference_month": round(daily_income - monthly, -1),
             "note": "Daily income is before cleaning, utilities, platform fees and the owner's time.",

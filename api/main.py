@@ -9,6 +9,7 @@ import requests
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from src.paste import parse_listing
 from src.predict import Engine, MARKETS
 from src.tracking import fetch_champions
 
@@ -59,6 +60,17 @@ class Flat(BaseModel):
     kw_new_building: bool = False
     kw_residential_complex: bool = False
     kw_mountain_view: bool = False
+    # more description flags (set by the "paste the listing" mode; the form only shows the ones above)
+    kw_unfurnished: bool = False
+    kw_brick: bool = False
+    kw_panel: bool = False
+    kw_monolith: bool = False
+    kw_deposit: bool = False
+    kw_no_commission: bool = False
+    kw_near_metro: bool = False
+    description: Optional[str] = Field(None, max_length=10000,
+                                       description="the listing text (optional, Russian as on Krisha); "
+                                                   "makes the estimate more accurate")
 
 
 class EvaluateRequest(Flat):
@@ -68,6 +80,11 @@ class EvaluateRequest(Flat):
 
 class LinkRequest(BaseModel):
     url: str = Field(..., examples=["https://krisha.kz/a/show/1013206947"])
+
+
+class PasteRequest(BaseModel):
+    text: str = Field(..., min_length=20, max_length=20000,
+                      description="the text of a Krisha listing, copied from the browser (select all, copy)")
 
 
 class OwnerRequest(Flat):
@@ -168,6 +185,13 @@ def evaluate_link(req: LinkRequest):
     if row is None:
         raise HTTPException(404, "This listing is not in the dataset. Enter its details instead.")
     return engine.evaluate(market, listing=row)
+
+
+@app.post("/parse-listing")
+def parse(req: PasteRequest):
+    """Read a pasted Krisha listing: market, rooms, area, floor, price, district, address, description and the
+    keyword flags. `missing` lists what could not be found. Nothing is downloaded."""
+    return parse_listing(req.text)
 
 
 @app.post("/owner")

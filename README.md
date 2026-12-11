@@ -9,7 +9,8 @@ Slides: `presentation/RentScope_Almaty.pptx` (built by `presentation/make_deck.j
 ```
 docker compose up --build
 ```
-- app: http://localhost:8501 (check a listing, map of deals, owner calculator)
+- app: http://localhost:8501 (map of deals, check a listing: paste its text, a link or a form → verdict on a
+  price bar with reasons and how sure the model is; owner calculator with suggested asking prices)
 - api: http://localhost:8000/docs
 
 The api image trains the models while it is built (about a minute), so the model always matches the installed
@@ -37,13 +38,13 @@ Krisha pages ─► parse ─► geocode ─► open-data features (OSM, elevati
 ## Folders
 - `collect/` getting the listings: Safari bookmarklet, `collect_pages.py`, `parse_pages.py`, `geocode.py`,
   `twogis.py` (2GIS geocoding + places, optional)
-- `src/` `features.py` (cleaning + features), `location.py` (open data, location + tourist features, tourist score),
+- `src/` `paste.py` (reads a pasted Krisha listing), `features.py` (cleaning + features), `text.py` (description → `text_price` feature, no leakage), `location.py` (open data, location + tourist features, tourist score),
   `air_quality.py` (OpenAQ PM2.5), `utils.py` (shared by notebooks), `train.py` (final models for the api),
   `predict.py` (fair price, verdict, reasons, comparables)
 - `api/` FastAPI service, `app/` Streamlit app, `docker/` + `docker-compose.yml`
 - `models/` made by `src/train.py` (not in git)
 - `notebooks/` `01_eda`, `02_preprocessing`, `03_models`, `04_tourist_and_uncertainty` (tourist features,
-  bootstrap 95% confidence intervals, tourist rating)
+  bootstrap 95% confidence intervals, tourist rating), `05_text_features` (the description text as a feature)
 - `data/raw_pages/` saved html pages (not in git, too big)
 - `data/processed/` parsed + geocoded csv
 - `data/external/` OpenStreetMap, elevation, OpenAQ and BNS data

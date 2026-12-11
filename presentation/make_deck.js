@@ -99,7 +99,7 @@ let n = 0;
   const s = pres.addSlide(); n++;
   title(s, "Own data: all Almaty rent listings, 28 Nov", "Saved by hand (Krisha has a bot check), enriched with open data");
   stat(s, 0.5, 1.45, 2.1, "8,179", "listings after cleaning\n4,488 daily · 3,691 monthly", BLUE);
-  stat(s, 0.5, 2.75, 2.1, "58", "features: card, location,\nPM2.5, OSM tourist, 2GIS", ORANGE);
+  stat(s, 0.5, 2.75, 2.1, "59", "features: card, location,\nair, tourist, 2GIS, text", ORANGE);
   stat(s, 0.5, 4.05, 2.1, "6,000", "₸ per m² a month (median)\nofficial BNS figure: 5,965 ₸", NAVY);
   image(s, FIG("price_map.png"), 2.8, 1.45, 6.7, 3.6);
   footer(s, n);
@@ -140,7 +140,7 @@ let n = 0;
 // 5 ---------------------------------------------------------------- results chart
 {
   const s = pres.addSlide(); n++;
-  title(s, "XGBoost: 13.9% error per night, 15.5% per month", "Test MAPE on unseen buildings, lower is better");
+  title(s, "XGBoost wins, but only just", "Test MAPE on unseen buildings (card + location features), lower is better");
   const models = ["Median guess", "Linear regr.", "KNN", "SVR", "Random Forest", "XGBoost"];
   s.addChart(pres.charts.BAR, [
     { name: "daily", labels: models, values: [25.7, 15.0, 16.7, 14.9, 14.1, 13.9] },
@@ -153,7 +153,7 @@ let n = 0;
     valAxisHidden: true, valGridLine: { style: "none" }, catGridLine: { style: "none" },
     showLegend: true, legendPos: "b", legendFontSize: 11, legendFontFace: "Calibri", legendColor: GREY,
   });
-  card(s, 6.6, 1.45, 2.9, 1.65, "Typical error", "≈ 2,000 ₸ a night\n≈ 33,000 ₸ a month\n(median absolute error)", BLUE);
+  card(s, 6.6, 1.45, 2.9, 1.65, "Final model", "13.2% a night, 15.0% a month\n(all features + description;\nslide 8)", BLUE);
   card(s, 6.6, 3.3, 2.9, 1.85, "With 95% CI", "XGBoost beats linear, KNN and the baseline, but is tied with " +
     "Random Forest and SVR", ORANGE);
   footer(s, n);
@@ -190,6 +190,24 @@ let n = 0;
     "expensive, but in Almaty clean air and being higher up near the mountains are almost the same variable.");
 }
 
+// 7b --------------------------------------------------------------- description text: the one that works
+{
+  const s = pres.addSlide(); n++;
+  title(s, "What the description says does help", "TF-IDF of the listing text → Ridge → one extra feature for XGBoost");
+  stat(s, 0.5, 1.5, 2.6, "−0.55 pp", "test error, both markets\n13.75 → 13.20% (daily)", BLUE);
+  stat(s, 0.5, 2.85, 2.6, "15 of 15", "CV folds better,\nalso on never-seen texts", ORANGE);
+  s.addText("Expensive words: Esentai, Metropole, 4YOU, parking, townhouse. Cheap: toilet, fridge, partly " +
+    "furnished. The text names the exact complex and the flat's class.", { x: 0.5, y: 4.1, w: 2.8, h: 1.1,
+    fontFace: BODY, fontSize: 12, color: INK, margin: 0, valign: "top", isTextBox: true });
+  image(s, FIG("text_by_rooms.png"), 3.5, 1.5, 6.0, 3.6);
+  footer(s, n);
+  s.addNotes("After the negative result with amenities, the listing text was the first addition that clearly " +
+    "helps. The text model predicts the price from the description alone, and its prediction goes into XGBoost. " +
+    "To avoid leakage it is always computed by a text model that did not see the listing's building. The gain " +
+    "is significant for daily rent and borderline for monthly, and it stays the same on texts never seen in " +
+    "training, so it is not just memorised agency copy-paste. It helps typical flats, not the biggest ones.");
+}
+
 // 8 ---------------------------------------------------------------- tourist rating
 {
   const s = pres.addSlide(); n++;
@@ -215,9 +233,9 @@ let n = 0;
   title(s, "From a prediction to a verdict", "Thresholds come from the model's own out-of-fold error, not a fixed ±10%");
   const rows = [
     ["suspicious", "below the 2.5th percentile", "< −29%", "< −32%", YELLOW],
-    ["good deal", "2.5th – 20th percentile", "−29 … −13%", "−32 … −14%", GREEN],
-    ["fair price", "20th – 80th percentile", "−13 … +14%", "−14 … +15%", "B5B5B5"],
-    ["overpriced", "above the 80th percentile", "> +14%", "> +15%", RED],
+    ["good deal", "2.5th – 20th percentile", "−29 … −13%", "−32 … −13%", GREEN],
+    ["fair price", "20th – 80th percentile", "−13 … +14%", "−13 … +14%", "B5B5B5"],
+    ["overpriced", "above the 80th percentile", "> +14%", "> +14%", RED],
   ];
   const hdr = ["verdict", "asking vs fair price", "daily", "monthly"].map((t) => ({ text: t,
     options: { bold: true, color: GREY } }));
@@ -239,12 +257,27 @@ let n = 0;
   const s = pres.addSlide(); n++;
   title(s, "The system", "FastAPI + Streamlit in Docker, models versioned in MLflow");
   image(s, path.join(ROOT, "docs/architecture.png"), 0.5, 1.35, 5.9, 3.85);
-  card(s, 6.6, 1.4, 2.9, 1.75, "App: 4 tabs", "map of deals · check a listing · owner: daily or monthly · how it works", BLUE);
+  card(s, 6.6, 1.4, 2.9, 1.75, "App", "paste a listing → verdict on a price bar, reasons, how sure · map · owner prices", BLUE);
   card(s, 6.6, 3.35, 2.9, 1.8, "In production", "weekly re-save → retrain → promote only if not worse (MLflow) → monitor error", ORANGE);
   footer(s, n);
   s.addNotes("Here I show the app live: the map, clicking a listing, checking an address, and the owner " +
     "calculator. In production the pages would be re-saved weekly, the model retrained and registered in MLflow, " +
     "and the API would switch to the new version only if its test error is not worse than the current one.");
+}
+
+// 10b --------------------------------------------------------------- the app
+{
+  const s = pres.addSlide(); n++;
+  title(s, "The app: paste a listing, get a verdict", "Streamlit front end, everything computed by the FastAPI service");
+  image(s, path.join(ROOT, "docs/app_check.png"), 0.5, 1.35, 5.9, 3.85);
+  card(s, 6.6, 1.35, 2.9, 1.15, "Paste the listing", "text → rooms, area, price, address, description", BLUE);
+  card(s, 6.6, 2.65, 2.9, 1.15, "Price bar + reasons", "where the price sits; what raises or lowers it", ORANGE);
+  card(s, 6.6, 3.95, 2.9, 1.2, "How sure", "typical error for similar flats: 13% … 25% (4+ rooms)", GREEN);
+  footer(s, n);
+  s.addNotes("This is the Check a listing tab. I copy a Krisha listing, paste it, and the app reads rooms, area, " +
+    "floor, price, address and the description with regular expressions; nothing is downloaded. The bar shows " +
+    "where the asking price sits between suspicious and overpriced. The note under it says how sure the model " +
+    "is, from its measured error on similar flats: about 13 percent for small flats, 25 percent for big ones.");
 }
 
 // 11 ---------------------------------------------------------------- conclusions
@@ -254,9 +287,9 @@ let n = 0;
   s.addText("What I learned", { x: 0.6, y: 0.4, w: 8.8, h: 0.6, fontFace: HEAD, fontSize: 32, bold: true,
     color: WHITE, margin: 0, isTextBox: true });
   const pts = [
-    "Fair rent is predictable to ≈14% (night) and ≈15.5% (month), about half the error of a median guess",
+    "Fair rent is predictable to ≈13% (night) and ≈15% (month), about half the error of a median guess",
     "Size drives nightly prices; location drives monthly ones",
-    "Tourist amenities and clean air are already priced in through location",
+    "Tourist amenities and clean air are already priced in; the listing text is not, and it helps",
     "Honest evaluation (by building + confidence intervals) turned several “winners” into ties",
   ];
   s.addText(pts.map((t, i) => ({ text: t, options: { bullet: true, breakLine: i < pts.length - 1 } })),

@@ -72,6 +72,13 @@ def rating_rgb(x, alpha=200):
     return [int(a[i] + (b[i] - a[i]) * t) for i in range(3)] + [alpha]
 
 
+def ppm_rgb(t, alpha=210):
+    # 0 -> light blue, 1 -> dark navy (one hue: magnitude)
+    a, b = (198, 219, 239), (8, 48, 107)
+    t = 0.0 if t is None or pd.isna(t) else max(0.0, min(1.0, t))
+    return [int(a[i] + (b[i] - a[i]) * t) for i in range(3)] + [alpha]
+
+
 def pick(source, url):
     # remember which listing to open; a new click (map or table) always wins over an older one
     if url and st.session_state.get(f"_last_{source}") != url:
@@ -134,6 +141,56 @@ def show_area_facts(a):
     st.table(pd.DataFrame(rows, columns=["", " "]).set_index(""))
 
 
+def price_bar(res):
+    # one bar from "suspicious" to "overpriced": where the asking price sits, and where the fair price is
+    b, fair, price = res["bands"], res["fair_price"], res.get("price")
+    lo = min(price or fair, b["suspicious"]) * 0.85
+    hi = max(price or fair, b["overpriced"]) * 1.12
+    seg = pd.DataFrame([
+        {"verdict": "suspicious", "from": lo, "to": b["suspicious"]},
+        {"verdict": "good deal", "from": b["suspicious"], "to": b["good"]},
+        {"verdict": "fair price", "from": b["good"], "to": b["overpriced"]},
+        {"verdict": "overpriced", "from": b["overpriced"], "to": hi}])
+    seg["label"] = seg["verdict"]
+    seg["range"] = seg.apply(lambda r: f"{tenge(r['from'])} – {tenge(r['to'])}", axis=1)
+    x = alt.X("from:Q", scale=alt.Scale(domain=[lo, hi], nice=False), axis=None)   # the labels carry the numbers
+    colors = alt.Scale(domain=list(VERDICT_STYLE), range=[c for c, _, _ in VERDICT_STYLE.values()])
+    bars = alt.Chart(seg).mark_rect(cornerRadius=4, opacity=0.85, stroke="white", strokeWidth=2).encode(
+        x=x, x2="to:Q", y=alt.value(24), y2=alt.value(52), color=alt.Color("verdict:N", scale=colors, legend=None),
+        tooltip=[alt.Tooltip("verdict:N"), alt.Tooltip("range:N", title="asking price")])
+    names = alt.Chart(seg).mark_text(fontSize=12, fontWeight="bold", color="white").encode(
+        x=alt.X("mid:Q", scale=alt.Scale(domain=[lo, hi], nice=False), axis=None), y=alt.value(38), text="label:N"
+    ).transform_calculate(mid="(datum.from + datum.to) / 2")
+    sc = alt.Scale(domain=[lo, hi], nice=False)
+    layers = [bars, names]
+    # fixed colours (not a colour scale, which would be shared with the verdict colours): fair = white dashed,
+    # asking = gold, a colour no verdict uses
+    # fair label above the bar, asking label below, so they never collide
+    for x, txt, color, dash, ty, base in [(fair, f"fair {tenge(fair)}", "#ffffff", [4, 3], 19, "bottom"),
+                                          (price, f"asking {tenge(price)}", "#f2a600", [1, 0], 58, "top")]:
+        if not x:
+            continue
+        d = pd.DataFrame([{"x": x, "txt": txt}])
+        layers.append(alt.Chart(d).mark_rule(strokeWidth=3, color=color, strokeDash=dash).encode(
+            x=alt.X("x:Q", scale=sc, axis=None), y=alt.value(20), y2=alt.value(56)))
+        layers.append(alt.Chart(d).mark_text(fontSize=13, fontWeight="bold", baseline=base,
+                                             color="#999999" if txt.startswith("fair") else color).encode(
+            x=alt.X("x:Q", scale=sc, axis=None), y=alt.value(ty), text="txt:N"))
+    st.altair_chart(alt.layer(*layers).properties(height=78), use_container_width=True)
+
+
+def show_reliability(rel):
+    if not rel:
+        return
+    icon = {"high": "🟢", "medium": "🟡", "low": "🟠"}[rel["level"]]
+    word = {"high": "reliable", "medium": "less certain", "low": "rough estimate"}[rel["level"]]
+    text = (f"{icon} **How sure: {word}.** For flats like this the model is typically off by about "
+            f"**{rel['typical_error_pct']:.0f}%**.")
+    if rel["notes"]:
+        text += " " + " ".join(rel["notes"])
+    st.caption(text)
+
+
 def show_result(res):
     unit = UNIT[res["market"]]
     v = res.get("verdict")
@@ -148,6 +205,9 @@ def show_result(res):
             f"<div style='font-size:16px'>Asking price is <b>{res['vs_fair_pct']:+.0f}%</b> vs the fair price. "
             f"{advice}</div></div>", unsafe_allow_html=True)
         st.write("")
+    if res.get("bands"):
+        price_bar(res)
+    show_reliability(res.get("reliability"))
     # units go in the label so the big numbers fit in narrow columns
     c1, c2, c3, c4 = st.columns(4)
     if res.get("price"):
@@ -201,7 +261,7 @@ def explore():
     info = model_info()
     c1, c2, c3 = st.columns([2, 2, 3])
     market = c1.radio("Market", list(MARKET_LABEL), format_func=MARKET_LABEL.get, key="ex_market")
-    color_by = c2.radio("Colour dots by", ["Verdict", "Tourist rating"], key="ex_color")
+    color_by = c2.radio("Colour dots by", ["Verdict", "Tourist rating", "Price per m²"], key="ex_color")
     verdicts = c3.multiselect("Show verdicts", list(VERDICT_STYLE), default=list(VERDICT_STYLE), key="ex_verdicts")
 
     pts = map_points(market)
@@ -221,8 +281,17 @@ def explore():
                 & (pts["tourist_rating"].fillna(0) >= min_rating)].copy()
     st.caption(f"{len(shown):,} of {len(pts):,} listings · click a dot to open the listing below")
 
-    shown["color"] = (shown["verdict"].map(lambda v: hex_rgb(VERDICT_STYLE[v][0])) if color_by == "Verdict"
-                      else shown["tourist_rating"].map(rating_rgb))
+    if color_by == "Verdict":
+        shown["color"] = shown["verdict"].map(lambda v: hex_rgb(VERDICT_STYLE[v][0]))
+    elif color_by == "Tourist rating":
+        shown["color"] = shown["tourist_rating"].map(rating_rgb)
+    else:      # price per m² as a percentile among all listings of this market: light = cheap, dark = expensive
+        ppm = pts["price"] / pts["area_m2"]
+        srt = ppm.dropna().sort_values().to_numpy()
+        rank = pd.Series(srt.searchsorted((shown["price"] / shown["area_m2"]).to_numpy()) / max(len(srt), 1),
+                         index=shown.index)
+        shown["color"] = rank.map(ppm_rgb)
+        q = ppm.quantile([0.1, 0.5, 0.9]).round(-1 if market == "daily" else -2)
     shown["price_txt"] = shown["price"].map(lambda x: tenge(x, UNIT[market]))
     shown["fair_txt"] = shown["fair_price"].map(lambda x: tenge(x))
     shown["rating_txt"] = shown["tourist_rating"].map(rating_label)
@@ -253,9 +322,14 @@ def explore():
     if color_by == "Verdict":
         st.caption(" · ".join(f"<span style='color:{c}'>●</span> {v}" for v, (c, _, _) in VERDICT_STYLE.items()),
                    unsafe_allow_html=True)
-    else:
+    elif color_by == "Tourist rating":
         st.caption("<span style='color:#d73027'>●</span> low · <span style='color:#d0a020'>●</span> average · "
                    "<span style='color:#1a9850'>●</span> high tourist rating", unsafe_allow_html=True)
+    else:
+        st.caption(f"<span style='color:#c6dbef'>●</span> cheap per m² (≈{q.iloc[0]:,.0f} ₸) · "
+                   f"<span style='color:#4292c6'>●</span> median (≈{q.iloc[1]:,.0f} ₸) · "
+                   f"<span style='color:#08306b'>●</span> expensive (≈{q.iloc[2]:,.0f} ₸ per m²{UNIT[market]})"
+                   .replace(",", " "), unsafe_allow_html=True)
 
     # best stays: cheaper than comparable flats, in a good area for visitors
     st.markdown("#### 🏆 Best stays for tourists" if market == "daily" else "#### 🏆 Best value listings")
@@ -306,8 +380,13 @@ def flat_form(key, with_price=True, market="daily"):
              "kw_new_renovation": c2.checkbox("New renovation", key=f"{key}_reno"),
              "kw_residential_complex": c3.checkbox("Residential complex (ЖК)", key=f"{key}_rc"),
              "kw_mountain_view": c4.checkbox("Mountain view", key=f"{key}_view")}
+    desc = st.text_area("Description from the listing (optional)", key=f"{key}_desc", height=90,
+                        placeholder="Paste the text of the Krisha listing: renovation, furniture, view, rules …",
+                        help="The model reads the text (in Russian, as on Krisha). Without it a typical "
+                             "description is assumed.")
     body = {"address": address, "rooms": rooms, "area_m2": area, "floor": floor, "total_floors": total,
-            "district": None if district == "guess from address" else district, **flags}
+            "district": None if district == "guess from address" else district, "description": desc or None,
+            **flags}
     if with_price:
         default = 20000 if market == "daily" else 300000
         body["price"] = st.number_input(f"Asking price, ₸ {'per night' if market == 'daily' else 'per month'}",
@@ -319,8 +398,43 @@ def flat_form(key, with_price=True, market="daily"):
 def check():
     market = st.radio("What are you renting?", list(MARKET_LABEL), format_func=MARKET_LABEL.get,
                       horizontal=True, key="check_market")
-    mode = st.radio("Listing", ["Enter details", "Krisha link"], horizontal=True, key="check_mode")
-    if mode == "Krisha link":
+    mode = st.radio("Listing", ["Paste the listing", "Enter details", "Krisha link"], horizontal=True,
+                    key="check_mode")
+    if mode == "Paste the listing":
+        st.caption("Open the listing on Krisha.kz, select all (⌘A / Ctrl+A), copy and paste it here. RentScope "
+                   "reads rooms, area, floor, price, address and the description from the text.")
+        with st.form("paste"):
+            text = st.text_area("Listing text", height=180, key="paste_text",
+                                placeholder="2-комнатная квартира · 55 м² · 7/12 этаж\n25 000 〒 за сутки\n"
+                                            "Бостандыкский р-н, Абая 150 — Ауэзова\nУютная квартира в ЖК …")
+            go = st.form_submit_button("Check the price", type="primary")
+        if go and text.strip():
+            p = call("POST", "/parse-listing", json={"text": text})
+            if not p:
+                return
+            mk = p.get("market") or market
+            if p.get("market") and p["market"] != market:
+                st.info(f"The text says this is a {MARKET_LABEL[mk].lower()}, so that model is used.")
+            found = {"rooms": p.get("rooms"), "area, m²": p.get("area_m2"),
+                     "floor": (f"{p['floor']:.0f}/{p['total_floors']:.0f}" if p.get("total_floors")
+                               else p.get("floor")),
+                     "price, ₸": tenge(p.get("price")) if p.get("price") else None,
+                     "district": p.get("district"), "address": p.get("address"),
+                     "description": f"{len(p['description'].split())} words" if p.get("description") else None}
+            st.markdown("**Read from the text:** " + " · ".join(
+                f"{k} **{v}**" for k, v in found.items() if v not in (None, "")))
+            need = [m for m in ["area_m2", "address"] if m in p.get("missing", [])]
+            if need or not p.get("rooms"):
+                st.warning("Could not find " + ", ".join({"area_m2": "the area", "address": "the address"}[m]
+                                                         for m in need) + (" and the rooms" if not p.get("rooms")
+                                                                          else "")
+                           + ". Use “Enter details” instead.")
+                return
+            body = {k: v for k, v in p.items() if k not in ("market", "missing") and v is not None}
+            res = call("POST", "/evaluate", json={**body, "market": mk})
+            if res:
+                show_result(res)
+    elif mode == "Krisha link":
         url = st.text_input("Krisha.kz link", "https://krisha.kz/a/show/1013206947")
         st.caption("Works for listings in the RentScope dataset (collected 28 Nov 2026).")
         if st.button("Check", type="primary"):
@@ -362,10 +476,23 @@ def owner():
             curve["monthly rent"] = res["fair_monthly"]
             long = curve.melt("occupancy", var_name="option", value_name="₸ per month")
             st.altair_chart(alt.Chart(long).mark_line(point=True).encode(
-                x=alt.X("occupancy:Q", axis=alt.Axis(format="%")), y="₸ per month:Q",
+                x=alt.X("occupancy:Q", axis=alt.Axis(format="%")),
+                y=alt.Y("₸ per month:Q", scale=alt.Scale(domain=[0, float(long["₸ per month"].max()) * 1.05])),
                 color=alt.Color("option:N", scale=alt.Scale(domain=["daily rent", "monthly rent"],
                                                             range=["#e8743b", "#4575b4"]))))
             st.caption(f"Break-even occupancy: {res['break_even_occupancy']:.0%}. {res['note']}")
+            st.markdown("#### What to ask")
+            rows = []
+            for name, key, unit in [("Tourists, per night", "ask_nightly", " / night"),
+                                    ("Residents, per month", "ask_monthly", " / month")]:
+                a = res[key]
+                rows.append({"": name, "books fast (good deal) up to": tenge(a["good"], unit),
+                             "fair": f"{tenge(a['good'])} – {tenge(a['overpriced'])}",
+                             "looks overpriced above": tenge(a["overpriced"], unit)})
+            st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+            st.caption("Based on how comparable flats are priced: below the first column your flat is cheaper than "
+                       "~80% of similar listings, above the last one it is dearer than ~80%. Below "
+                       f"{tenge(res['ask_nightly']['suspicious'])} a night guests may think it is a scam.")
 
 
 # ---------------------------------------------------------------- about
@@ -376,15 +503,16 @@ def about():
         "1. **Data**: rental listings saved from Krisha.kz on 28 Nov 2026, geocoded with OpenStreetMap and 2GIS, "
         "plus metro, sights, bars, elevation and air quality (OpenStreetMap, OpenAQ) and cafés, Kazakh-cuisine "
         "places, hotels and their ratings, and travel times by public transport, car and on foot (2GIS).\n"
-        "2. **Model**: gradient boosting (XGBoost) predicts the fair price of a flat from its size, floor, location "
-        "and surroundings. One model per market.\n"
+        "2. **Model**: gradient boosting (XGBoost) predicts the fair price of a flat from its size, floor, location, "
+        "surroundings and what the description says (a text model reads the listing text: renovation, "
+        "furniture, view …). One model per market.\n"
         "3. **Verdict**: the asking price is compared with the fair price. The cut-offs come from the model's own "
         "errors on listings it did not see: the cheapest 2.5% are *suspicious*, the next 17.5% *good deals*, the "
         "most expensive 20% *overpriced*.\n"
         "4. **Tourist rating**: five parts, each 0–10 = where the spot ranks among all Almaty listings "
         "(10 = best in the city). The overall rating is their weighted mean.\n"
-        "5. **Limits**: prices are asking prices, not paid prices; the model only knows what the listing card says "
-        "(no photos, no amenities), so a *good deal* can also be a worse flat. Always check the listing.")
+        "5. **Limits**: prices are asking prices, not paid prices; the model only knows the listing card and its text "
+        "(no photos), so a *good deal* can also be a worse flat. Always check the listing.")
     parts = info["rating_parts"]
     inputs = {"tr_sights": "sights within 1 km, distance to the main sights, walk to the centre",
               "tr_food": "cafés & restaurants within 1 km, their 2GIS rating, Kazakh-cuisine places",
