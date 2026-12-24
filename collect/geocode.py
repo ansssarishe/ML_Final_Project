@@ -1,6 +1,6 @@
 # adds lat / lon to the parsed csv with openstreetmap nominatim (free)
 # usage: python collect/geocode.py listings.csv listings_geo.csv
-# nominatim allows 1 request per second, results are cached in geocode_cache.json so reruns are fast
+# nominatim allows 1 request per second, results are cached in data/external/geocode_cache.json so reruns are fast
 # if the full address is not found it tries street + district, then only the district (geo_precision column)
 import json
 import re
@@ -12,7 +12,7 @@ import pandas as pd
 import requests
 
 USER_AGENT = "rentscope-almaty-student-project"
-CACHE_FILE = Path(__file__).resolve().parent.parent / "geocode_cache.json"
+CACHE_FILE = Path(__file__).resolve().parent.parent / "data" / "external" / "geocode_cache.json"
 URL = "https://nominatim.openstreetmap.org/search"
 # rough box around Almaty, so results from other cities are rejected
 ALMATY_BOX = dict(lat_min=43.10, lat_max=43.45, lon_min=76.70, lon_max=77.15)

@@ -1,5 +1,5 @@
 # trains the final model for daily and monthly rent
-# usage: python src/train.py
+# usage: python train.py
 #
 # saves into models/daily/ and models/monthly/:
 #   model.joblib   preprocessing + XGBoost with the best parameters from notebook 03
@@ -16,9 +16,9 @@ import pandas as pd
 from sklearn.pipeline import Pipeline
 from xgboost import XGBRegressor
 
-import tracking
-from text import add_text_price, oof_predict_text
-from utils import (CAT, FINAL_NUM, GROUPS, PROJECT, SEED, SNAPSHOT, UNIT, cv_splits, load, percent_error,
+from src import tracking
+from src.text import add_text_price, oof_predict_text
+from src.utils import (CAT, FINAL_NUM, GROUPS, PROJECT, SEED, SNAPSHOT, UNIT, cv_splits, load, percent_error,
                    preprocessor, scores, train_test)
 
 NUM = FINAL_NUM + ["text_price"]

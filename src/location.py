@@ -1,6 +1,6 @@
 # location features and the tourist rating, used for the training data (src/features.py) and in the api
 # the files in data/external/ were downloaded once with collect/open_data.py, collect/twogis.py
-# and src/air_quality.py, so nothing is downloaded here
+# and collect/air_quality.py, so nothing is downloaded here
 import json
 from pathlib import Path
 

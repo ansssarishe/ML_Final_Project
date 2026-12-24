@@ -1,26 +1,20 @@
-# RentScope Almaty: api (fair price + verdict) and web app
-#   docker compose up --build      ->  app: http://localhost:8501   api docs: http://localhost:8000/docs
+# docker compose up --build
+# app: http://localhost:8501   api: http://localhost:8000/docs
 services:
   api:
-    build:
-      context: .
-      dockerfile: docker/Dockerfile.api
+    build: .
     environment:
-      # optional: 2GIS key from .env for address search (falls back to OpenStreetMap)
       - TWOGIS_API_KEY=${TWOGIS_API_KEY:-}
     ports:
       - "8000:8000"
-    restart: unless-stopped
 
-  app:
+  frontend:
     build:
       context: .
-      dockerfile: docker/Dockerfile.app
+      dockerfile: Dockerfile.streamlit
     environment:
       - API_URL=http://api:8000
     ports:
       - "8501:8501"
     depends_on:
-      api:
-        condition: service_healthy
-    restart: unless-stopped
+      - api

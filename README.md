@@ -6,7 +6,7 @@ Ansar Anastassov, Ali Kozhakhmetov.
 The project predicts a fair rental price for a flat in Almaty from its listing on Krisha.kz and says if the asking price is a good deal, fair, overpriced or suspicious. There are two models: daily rent (₸ per night) and monthly rent (₸ per month). For tourists it also rates the location from 0 to 10.
 
 - Report: `report/report.pdf`
-- Slides: `presentation/RentScope_Almaty.pptx`
+- Slides: `report/RentScope_Almaty.pptx`
 
 ## Results
 
@@ -43,22 +43,19 @@ python run.py
 
 The app can search addresses with 2GIS if `.env` has `TWOGIS_API_KEY=...`. Without the key it uses OpenStreetMap.
 
-## Folders
+## Files
 
+- `main.py` API (FastAPI), `app.py` web app (Streamlit), `train.py` trains the final models, `run.py` starts everything
 - `notebooks/` the research, run them in order
   - `01_eda` data and charts
   - `02_preprocessing` split, missing values, scaling, encoding
   - `03_models` comparison of the models, tuning, SHAP (takes about 20 minutes)
   - `04_tourist_and_uncertainty` tourist features, confidence intervals, tourist rating
   - `05_text_features` text of the description as a feature
-- `src/` the code that the notebooks, training and API use
-  - `features.py` cleaning and features, `location.py` location features and tourist rating, `air_quality.py` PM2.5
-  - `text.py` text feature, `utils.py` split, preprocessing and metrics
-  - `train.py` final models, `tracking.py` MLflow, `predict.py` price, verdict and reasons, `paste.py` reads a pasted listing
-- `api/` FastAPI, `app/` Streamlit, `docker/` Dockerfiles
+- `src/` functions for the notebooks, training and API
 - `collect/` scripts that were used to collect the data
-- `data/` parsed listings, open data, features and results
-- `docs/` architecture diagram, charts for the report, related work
+- `data/` listings, open data, features and results
+- `report/` report, slides and their charts
 
 ## How the data was made
 
@@ -67,11 +64,11 @@ The results of these steps are already in `data/`, so it is not needed to run th
 1. The pages of Krisha.kz were opened in Safari and saved by hand with a bookmarklet (`collect/bookmarklet.txt`), because the website checks for bots. The pages are not in git (300 MB).
 2. `collect/collect_pages.py` and `collect/parse_pages.py` turn the pages into a table.
 3. `collect/geocode.py` finds coordinates with OpenStreetMap, `collect/twogis.py` with 2GIS (it also gets places and travel times).
-4. `collect/open_data.py` downloads metro, parks, sights and elevation, `src/air_quality.py` downloads PM2.5 (needs `OPENAQ_API_KEY`).
+4. `collect/open_data.py` downloads metro, parks, sights and elevation, `collect/air_quality.py` downloads PM2.5 (needs `OPENAQ_API_KEY`).
 5. `python src/features.py` makes the final tables in `data/features/`.
 
 ## Training
 
-`python src/train.py` trains the final models with the parameters from notebook 03 and saves them to `models/`. If MLflow is running, every training is saved there. The new model becomes "champion" if its test MAPE is not worse than the current one by more than 0.5. The API uses the champion, and `POST /reload` loads a new one without a restart.
+`python train.py` trains the final models with the parameters from notebook 03 and saves them to `models/`. If MLflow is running, every training is saved there. The new model becomes "champion" if its test MAPE is not worse than the current one by more than 0.5. The API uses the champion, and `POST /reload` loads a new one without a restart.
 
-`python docs/figures.py` and `python docs/architecture.py` make the charts for the report, `sh report/build.sh` builds the PDF (needs xelatex).
+`python report/figures.py` and `python report/architecture.py` make the charts for the report, `sh report/build.sh` builds the PDF (needs xelatex).

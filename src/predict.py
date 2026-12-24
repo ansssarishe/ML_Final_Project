@@ -232,7 +232,7 @@ class Engine:
         return self.result(market, df, m.fair_price(df), inp.get("price"))
 
     def evaluate_listing(self, market, row):
-        # a listing from the dataset: its fair price was calculated without this building (src/train.py)
+        # a listing from the dataset: its fair price was calculated without this building (train.py)
         flat = row.iloc[0]
         res = self.result(market, row, flat["fair_price"], flat["price"])
         res["listing"] = {c: flat[c] for c in ["url", "title", "address"]}

@@ -1,5 +1,5 @@
 # yearly PM2.5 of every OpenAQ sensor in Almaty (needs OPENAQ_API_KEY=... in .env)
-# usage: python src/air_quality.py   ->  data/external/openaq_pm25.csv
+# usage: python collect/air_quality.py   ->  data/external/openaq_pm25.csv
 #
 # the sensors worked in different months and winter in Almaty is much dirtier than summer, so:
 # - yearly value = mean of the monthly means, and a sensor needs at least 9 months with 10+ good days

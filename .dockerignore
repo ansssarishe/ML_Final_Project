@@ -10,6 +10,6 @@ data/processed
 notebooks
 test
 models
-geocode_cache.json
+data/external/geocode_cache.json
 data/external/2gis_raw
 mlflow_data

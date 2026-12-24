@@ -1,6 +1,6 @@
 # charts for the report and the slides (the other ones are saved by the notebooks)
-# usage: python docs/figures.py   ->  data/results/figures/
-# needs models/ (python src/train.py)
+# usage: python report/figures.py   ->  data/results/figures/
+# needs models/ (python train.py)
 import json
 from pathlib import Path
 
@@ -81,7 +81,7 @@ plt.legend()
 save("bns_validation.png")
 print("our median:", round(ours), " official 2025:", official["rent_monthly_kzt_per_m2"].iloc[-1])
 
-# 5. test error of all models, the last one is the final model from src/train.py
+# 5. test error of all models, the last one is the final model from train.py
 scores = pd.read_csv(PROJECT / "data" / "results" / "test_scores_ci.csv").pivot(index="model", columns="group", values="MAPE %")
 scores = scores.drop("Ridge").sort_values("daily", ascending=False)
 scores.loc["Final XGBoost\nwith text"] = {g: json.loads((PROJECT / "models" / g / "meta.json").read_text())["test_scores"]["MAPE %"]

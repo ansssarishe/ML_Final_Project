@@ -40,11 +40,11 @@ wait_for("http://127.0.0.1:5050/health")
 
 # models/ is not in git, so the first start has to train them (about 1 minute)
 if not (ROOT / "models" / "monthly" / "model.joblib").exists():
-    subprocess.run([sys.executable, "src/train.py"], cwd=ROOT, check=True)
+    subprocess.run([sys.executable, "train.py"], cwd=ROOT, check=True)
 
-servers.append(start("uvicorn api.main:app --port 8000"))
+servers.append(start("uvicorn main:app --port 8000"))
 wait_for("http://127.0.0.1:8000/")
-servers.append(start("streamlit run app/app.py --server.port 8501 --server.headless true "
+servers.append(start("streamlit run app.py --server.port 8501 --server.headless true "
                      "--browser.gatherUsageStats false"))
 print("\napp: http://localhost:8501   api: http://localhost:8000/docs   MLflow: http://localhost:5050"
       "\nCtrl+C to stop\n")

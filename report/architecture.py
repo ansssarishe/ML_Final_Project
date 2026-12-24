@@ -1,5 +1,5 @@
 # draws the system architecture for the report and slides
-# usage: python docs/architecture.py   ->  docs/architecture.png
+# usage: python report/architecture.py   ->  report/architecture.png
 from pathlib import Path
 
 import matplotlib.pyplot as plt

@@ -1,5 +1,5 @@
 # RentScope Almaty: web app for tourists, new residents and flat owners
-# run: streamlit run app/app.py       (the api must be running too)
+# run: streamlit run app.py       (the api must be running too)
 import os
 
 import altair as alt
