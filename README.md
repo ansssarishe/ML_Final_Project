@@ -1,72 +1,77 @@
-# RentScope Almaty — rental price evaluation for tourists and residents
+# RentScope Almaty
 
-Predicts a fair rent for Almaty apartments listed on krisha.kz and says if a listing is a good deal, fair, overpriced or suspicious.
-Two markets are modelled separately: daily rent (₸ per night) and monthly rent (₸ per month).
-Final report: `report/report.pdf` (source `report/report.md`, build with `report/build.sh`).
-Slides: `presentation/RentScope_Almaty.pptx` (built by `presentation/make_deck.js`).
+Final project for the Machine Learning course, KBTU, 2026.
+Ansar Anastassov, Ali Kozhakhmetov.
 
-## Run the app
+The project predicts a fair rental price for a flat in Almaty from its listing on Krisha.kz and says if the asking price is a good deal, fair, overpriced or suspicious. There are two models: daily rent (₸ per night) and monthly rent (₸ per month). For tourists it also rates the location from 0 to 10.
+
+- Report: `report/report.pdf`
+- Slides: `presentation/RentScope_Almaty.pptx`
+
+## Results
+
+Test set: 20% of buildings, the model has not seen them.
+
+| | Daily rent | Monthly rent |
+|---|---|---|
+| Listings after cleaning | 4,488 | 3,691 |
+| MAPE of the median price (Dummy) | 25.7% | 35.6% |
+| MAPE of the final XGBoost | 13.2% | 15.0% |
+| Median error | 1,900 ₸ | 32,000 ₸ |
+| R² (log price) | 0.79 | 0.84 |
+
+## How to run
+
+With Docker:
 ```
 docker compose up --build
 ```
-- app: http://localhost:8501 (map of deals, check a listing: paste its text, a link or a form → verdict on a
-  price bar with reasons and how sure the model is; owner calculator with suggested asking prices)
-- api: http://localhost:8000/docs
 
-The api image trains the models while it is built (about a minute), so the model always matches the installed
-libraries. Without docker: `pip install -r requirements.txt`, then `python run.py` (starts MLflow, trains if needed,
-starts the api and the app).
+The API image trains the models while it is built. The library versions there can be newer, so the numbers can differ a little from the report (13.3% and 14.8%).
 
-## MLflow (experiment tracking + model registry)
-`python run.py` also starts an MLflow server: http://localhost:5050 (switch to "Model training" at the top left).
-- every `python src/train.py` is logged as one run per market: XGBoost settings, test and out-of-fold scores,
-  verdict thresholds and shares, the with/without tourist features comparison, and the files the api needs
-- the model is registered as `rentscope-daily` / `rentscope-monthly`. A new version gets the alias **champion**
-  only if its test MAPE is not worse than the current champion's by more than 0.5 pp (`src/tracking.py`);
-  `--promote yes|no` overrides this
-- the api serves the champion of each market and falls back to `models/` when MLflow is off;
-  `POST /reload` switches to a new champion without restarting. `/` and `/model-info` say which version is served
-- data: `mlflow_data/` (sqlite database + artifacts, not in git). The docker setup does not use MLflow: its api
-  image trains its own model at build time
-
+Without Docker (Python 3.12 or newer):
 ```
-Krisha pages ─► parse ─► geocode ─► open-data features (OSM, elevation, PM2.5, tourist) ─► src/train.py
-                                                                                              │
-          Streamlit app ◄── FastAPI  /evaluate  /evaluate-link  /owner  /listings ◄── models/<market>/
+pip install -r requirements.txt
+python run.py
 ```
+
+`run.py` starts MLflow, the API and the app. If there are no saved models, it trains them first (about a minute).
+
+- app: http://localhost:8501
+- API: http://localhost:8000/docs
+- MLflow: http://localhost:5050 (only without Docker)
+
+The app can search addresses with 2GIS if `.env` has `TWOGIS_API_KEY=...`. Without the key it uses OpenStreetMap.
 
 ## Folders
-- `collect/` getting the listings: Safari bookmarklet, `collect_pages.py`, `parse_pages.py`, `geocode.py`,
-  `twogis.py` (2GIS geocoding + places, optional)
-- `src/` `paste.py` (reads a pasted Krisha listing), `features.py` (cleaning + features), `text.py` (description → `text_price` feature, no leakage), `location.py` (open data, location + tourist features, tourist score),
-  `air_quality.py` (OpenAQ PM2.5), `utils.py` (shared by notebooks), `train.py` (final models for the api),
-  `predict.py` (fair price, verdict, reasons, comparables)
-- `api/` FastAPI service, `app/` Streamlit app, `docker/` + `docker-compose.yml`
-- `models/` made by `src/train.py` (not in git)
-- `notebooks/` `01_eda`, `02_preprocessing`, `03_models`, `04_tourist_and_uncertainty` (tourist features,
-  bootstrap 95% confidence intervals, tourist rating), `05_text_features` (the description text as a feature)
-- `data/raw_pages/` saved html pages (not in git, too big)
-- `data/processed/` parsed + geocoded csv
-- `data/external/` OpenStreetMap, elevation, OpenAQ and BNS data
-- `data/features/` model-ready csv
-- `data/results/` scores, confidence intervals, tuned parameters, SHAP plot, `deals.csv` with a verdict for every
-  listing; `figures/` charts for the report (notebook 04 + `python docs/figures.py`)
-- `docs/` architecture diagram (`architecture.py`), checked references (`related_work.md`)
-- `report/`, `presentation/` the final report and slides
 
-## Run
-1. `pip install -r requirements.txt`, put `OPENAQ_API_KEY=...` in `.env`
-2. In Safari open krisha.kz rent search (pick «Посуточно» or «Помесячно») and click "Save + next" on every page (`collect/bookmarklet.txt`)
-3. `python collect/collect_pages.py` moves the pages into `data/raw_pages/` and parses them
-4. `python collect/geocode.py data/processed/daily/listings_2026-11-28.csv data/processed/daily/listings_2026-11-28_geo.csv` (same for monthly, takes ~1 h each)
-5. `python src/air_quality.py`
-6. optional, 2GIS (needs `TWOGIS_API_KEY=...` in `.env`): `python collect/twogis.py plan`, then
-   `python collect/twogis.py all`: re-geocodes listings OSM placed only in the district centre, counts cafés /
-   restaurants (+ rating), Kazakh-cuisine places and hotels (+ rating) around every 1 km cell, and gets travel
-   times from every cell (public transport to the centre / airport, car to the airport / Medeu, walk to the centre). A demo key allows
-   1,000 requests per service; the script plans for that, caches every answer and can be resumed.
-   Raw answers stay in `data/external/2gis_raw/` (not in git); only the derived `twogis_grid.csv` and
-   `twogis_geocode.json` are used by the project.
-7. `python src/features.py`
-8. Run the notebooks in order, then `python docs/figures.py` for the remaining report charts
-9. `python src/train.py` trains the final models (+ `data/results/tourist_ablation.csv`), then `python run.py`
+- `notebooks/` the research, run them in order
+  - `01_eda` data and charts
+  - `02_preprocessing` split, missing values, scaling, encoding
+  - `03_models` comparison of the models, tuning, SHAP (takes about 20 minutes)
+  - `04_tourist_and_uncertainty` tourist features, confidence intervals, tourist rating
+  - `05_text_features` text of the description as a feature
+- `src/` the code that the notebooks, training and API use
+  - `features.py` cleaning and features, `location.py` location features and tourist rating, `air_quality.py` PM2.5
+  - `text.py` text feature, `utils.py` split, preprocessing and metrics
+  - `train.py` final models, `tracking.py` MLflow, `predict.py` price, verdict and reasons, `paste.py` reads a pasted listing
+- `api/` FastAPI, `app/` Streamlit, `docker/` Dockerfiles
+- `collect/` scripts that were used to collect the data
+- `data/` parsed listings, open data, features and results
+- `docs/` architecture diagram, charts for the report, related work
+
+## How the data was made
+
+The results of these steps are already in `data/`, so it is not needed to run them again.
+
+1. The pages of Krisha.kz were opened in Safari and saved by hand with a bookmarklet (`collect/bookmarklet.txt`), because the website checks for bots. The pages are not in git (300 MB).
+2. `collect/collect_pages.py` and `collect/parse_pages.py` turn the pages into a table.
+3. `collect/geocode.py` finds coordinates with OpenStreetMap, `collect/twogis.py` with 2GIS (it also gets places and travel times).
+4. `collect/open_data.py` downloads metro, parks, sights and elevation, `src/air_quality.py` downloads PM2.5 (needs `OPENAQ_API_KEY`).
+5. `python src/features.py` makes the final tables in `data/features/`.
+
+## Training
+
+`python src/train.py` trains the final models with the parameters from notebook 03 and saves them to `models/`. If MLflow is running, every training is saved there. The new model becomes "champion" if its test MAPE is not worse than the current one by more than 0.5. The API uses the champion, and `POST /reload` loads a new one without a restart.
+
+`python docs/figures.py` and `python docs/architecture.py` make the charts for the report, `sh report/build.sh` builds the PDF (needs xelatex).

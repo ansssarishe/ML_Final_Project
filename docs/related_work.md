@@ -10,11 +10,13 @@ Each entry was found online and the title / venue checked. "Use" = what to say a
      ensembles work best; names geospatial and time features as future work.
    - Use: closest local work. RentScope differs: **rent** (daily + monthly) instead of sale prices; geospatial /
      tourist features (OSM, 2GIS, PM2.5) — the future work they name; building-grouped evaluation; verdicts.
-   - Their exact error metrics were not checked — do not quote numbers from it without opening the PDF.
+   - Numbers from the paper: best Random Forest R² 0.9158, XGBoost R² 0.8438. Main features: district, area,
+     construction year. Vol. 3, No. 3, p. 79–91. Sale prices, so not directly comparable with our rent.
 
-2. **Aitken, B. (2026).** *Determinants of Real Estate Prices in Kazakhstan.* National Bank of Kazakhstan, Working
+2. **Bolat A. (Bolat Aitken) (2026).** *Determinants of Real Estate Prices in Kazakhstan.* National Bank of Kazakhstan, Working
    Paper 2026-4. https://nationalbank.kz/file/download/122083 (series: https://ideas.repec.org/s/aob/wpaper.html)
    - **Hedonic regression** (not ML) on krisha.kz **sale** listings; building quality and location have strong effects.
+   - 29,727 cleaned Almaty flats. District, position relative to Al-Farabi Avenue and distance to the metro matter.
    - Use: same data source and the classic hedonic view; RentScope is the ML / rent / tourist version of the question.
 
 3. *Machine learning for real estate valuation: Astana, Kazakhstan case.* Zenodo, https://zenodo.org/records/14935802
@@ -24,6 +26,7 @@ Each entry was found online and the title / venue checked. "Use" = what to say a
 4. **Rezazadeh Kalehbasti, P., Nikolenko, L., Rezaei, H. (2019).** *Airbnb Price Prediction Using Machine Learning and
    Sentiment Analysis.* arXiv:1907.12665. https://arxiv.org/abs/1907.12665
    - ~50k New York Airbnb listings, 96 features incl. review sentiment; feature selection + gradient boosting / SVR.
+   - Best SVR: R² 0.6901, MAE of ln(price) 0.2761, MSE 0.1471.
    - Use: the standard NYC Airbnb reference. Their data have amenities and reviews (Inside Airbnb); Krisha search cards
      do not, which is why RentScope adds neighbourhood amenities from 2GIS / OSM instead.
 

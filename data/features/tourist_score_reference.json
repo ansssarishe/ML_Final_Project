@@ -1,31 +1,4 @@
 {
- "groups": {
-  "sights": [
-   "n_sights_1km",
-   "dist_top_sight_km",
-   "walk_center_min"
-  ],
-  "food": [
-   "tg_food_1km",
-   "tg_food_rating",
-   "tg_local_food_1km"
-  ],
-  "transport": [
-   "dist_metro_km",
-   "pt_center_min",
-   "pt_station_min",
-   "car_airport_min"
-  ],
-  "buzz": [
-   "tg_hotels_1km",
-   "n_nightlife_1km"
-  ],
-  "nature": [
-   "pm25_year",
-   "dist_park_km",
-   "car_medeu_min"
-  ]
- },
  "percentiles": {
   "n_sights_1km": [
    0.0,

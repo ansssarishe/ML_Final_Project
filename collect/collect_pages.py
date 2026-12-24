@@ -1,145 +1,53 @@
-# moves the pages saved with the "Save + next" button from ~/Downloads into the project and parses them
-# usage: python collect/collect_pages.py            (snapshot = today)
-#        python collect/collect_pages.py --watch    (keeps moving files while you click, ctrl+c to stop)
-# pages go to data/raw_pages/<daily|monthly|sale>/<date>/, csv to data/processed/<group>/listings_<date>.csv
-import argparse
+# moves the Krisha pages saved in Safari from ~/Downloads into data/raw_pages/ and parses them
+# usage: python collect/collect_pages.py
 import json
 import re
 import shutil
 import subprocess
 import sys
-import time
-from collections import defaultdict
 from datetime import date
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parent.parent
 DOWNLOADS = Path.home() / "Downloads"
-NAME_RE = re.compile(r"^krisha_(?P<section>[a-z-]+)_p(?P<page>\d+)(?P<dup> \(\d+\))?\.html?$")
+TODAY = str(date.today())
 
 
-GROUPS = ("daily", "monthly", "sale")
-
-
-def group_of(section, html):
-    if section != "arenda":
-        return "sale"
-    m = re.search(r"<title>(.*?)</title>", html, re.S)
-    title = (m.group(1) if m else "").lower()
-    if "посуточ" in title:
-        return "daily"
-    if "помесяч" in title:
-        return "monthly"
-    return "daily" if "за сутки" in html else "monthly"
-
-
-def page_id(path):
-    # return (group, section, page) for a saved Krisha search page, or None if it isn't one
-    try:
-        html = path.read_text(encoding="utf-8", errors="ignore")
-    except OSError:
-        return None
-    i = html.find("window.data = ")
-    if i < 0 or "krisha" not in html[:5000].lower() + html[i:i + 200].lower():
+def page_info(html):
+    # every search page has a json with the page number inside
+    start = html.find("window.data = ")
+    if start == -1:
         return None
     try:
-        data, _ = json.JSONDecoder().raw_decode(html[i + len("window.data = "):])
-        s = data["search"]
-        section = s["parameters"]["section"]
-        return group_of(section, html), section, int(s["currentPage"])
-    except (ValueError, KeyError, TypeError):
-        return None
+        data, _ = json.JSONDecoder().raw_decode(html[start + len("window.data = "):])
+        page = int(data["search"]["currentPage"])
+    except (ValueError, KeyError):
+        return None                                     # some other page
+    title = re.search(r"<title>(.*?)</title>", html, re.S)
+    is_daily = "посуточ" in title.group(1).lower() if title else "за сутки" in html
+    return "daily" if is_daily else "monthly", page
 
 
-def file_into(f, raw_root, snapshot):
-    # move or rename one saved page to raw_root/<group>/<snapshot>/krisha_<section>_p<page>.html
-    pid = page_id(f)
-    if not pid:
-        return None
-    group, section, page = pid
-    dest = raw_root / group / snapshot
-    dest.mkdir(parents=True, exist_ok=True)
-    target = dest / f"krisha_{section}_p{page}.html"
-    if target.resolve() == f.resolve():
-        return None
-    if target.exists():
-        return "dup"
-    shutil.move(str(f), target)
-    return "moved"
+for file in DOWNLOADS.glob("*.htm*"):
+    info = page_info(file.read_text(encoding="utf-8", errors="ignore"))
+    if info is None:
+        continue
+    group, page = info
+    folder = PROJECT / "data" / "raw_pages" / group / TODAY
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / f"krisha_arenda_p{page}.html"
+    if not target.exists():
+        shutil.move(file, target)
 
-
-def move_new_files(raw_root, snapshot):
-    moved, skipped = 0, 0
-    # pages already in a snapshot folder under Safari's title names -> rename them
-    candidates = [f for g in GROUPS for f in (raw_root / g / snapshot).glob("*.htm*") if not NAME_RE.match(f.name)]
-    # new pages in Downloads: only recent .html files (last 2 days), so old downloads aren't opened
-    recent = time.time() - 2 * 86400
-    candidates += [f for f in DOWNLOADS.glob("*.htm*") if f.stat().st_mtime > recent]
-    for f in sorted(candidates, key=lambda x: x.name):
-        result = file_into(f, raw_root, snapshot)
-        if result == "moved":
-            moved += 1
-        elif result == "dup":
-            skipped += 1
-            if raw_root in f.parents:   # an identical page inside the project: keep it aside, never delete
-                (f.parent / "_duplicates").mkdir(exist_ok=True)
-                shutil.move(str(f), f.parent / "_duplicates" / f.name)
-    return moved, skipped
-
-
-START_URL = {"daily": "https://krisha.kz/arenda/kvartiry/almaty/  (switch to «Посуточно» on the page)",
-             "monthly": "https://krisha.kz/arenda/kvartiry/almaty/",
-             "sale": "https://krisha.kz/prodazha/kvartiry/almaty/"}
-
-
-def report(group, dest):
-    pages = defaultdict(set)
-    for f in dest.glob("krisha_*.html"):
-        m = NAME_RE.match(f.name)
-        if m:
-            pages[m["section"]].add(int(m["page"]))
+for group in ["daily", "monthly"]:
+    folder = PROJECT / "data" / "raw_pages" / group / TODAY
+    pages = {int(re.search(r"p(\d+)", f.name).group(1)) for f in folder.glob("krisha_*.html")}
     if not pages:
-        print(f"{group}: no pages yet.")
-    for section, got in sorted(pages.items()):
-        missing = sorted(set(range(1, max(got) + 1)) - got)
-        print(f"  {group}: {len(got)} pages (~{len(got) * 20} listings), last page {max(got)}"
-              + (f", missing: {missing}" if missing else ""))
-        print(f"    continue at page {max(got) + 1}: {START_URL[group]}")
-
-
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--snapshot", default=str(date.today()))
-    ap.add_argument("--watch", action="store_true", help="keep moving files as they arrive (Ctrl+C to stop)")
-    a = ap.parse_args()
-    raw_root = PROJECT / "data" / "raw_pages"
-
-    if a.watch:
-        print(f"Watching {DOWNLOADS} -> {raw_root}/<daily|monthly|sale>/{a.snapshot}  (Ctrl+C to stop and parse)")
-        total = 0
-        try:
-            while True:
-                moved, _ = move_new_files(raw_root, a.snapshot)
-                if moved:
-                    total += moved
-                    print(f"  +{moved} (total {total})")
-                time.sleep(2)
-        except KeyboardInterrupt:
-            print()
-    else:
-        moved, skipped = move_new_files(raw_root, a.snapshot)
-        print(f"Moved {moved} new page(s), skipped {skipped} duplicate(s).")
-
-    for group in GROUPS:
-        dest = raw_root / group / a.snapshot
-        if not any(dest.glob("*.html")):
-            continue
-        report(group, dest)
-        out = PROJECT / "data" / "processed" / group / f"listings_{a.snapshot}.csv"
-        out.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run([sys.executable, str(PROJECT / "collect" / "parse_pages.py"),
-                        str(dest), str(out), "--snapshot", a.snapshot], check=False)
-
-
-if __name__ == "__main__":
-    main()
+        print(group, "no pages")
+        continue
+    missing = sorted(set(range(1, max(pages) + 1)) - pages)
+    print(group, len(pages), "pages, missing:", missing or "none")
+    out = PROJECT / "data" / "processed" / group / f"listings_{TODAY}.csv"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run([sys.executable, "collect/parse_pages.py", str(folder), str(out), "--snapshot", TODAY],
+                   cwd=PROJECT, check=True)

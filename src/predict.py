@@ -1,25 +1,21 @@
-# the decision engine behind the api: fair price, verdict, reasons, area facts, comparable listings
-# loads models/<market>/ (made by src/train.py) and the cached open data in data/external/
+# everything the api needs for one flat: fair price, verdict, reasons, facts about the area, similar listings
 import json
 import re
-from pathlib import Path
 
 import joblib
 import numpy as np
 import pandas as pd
-from sklearn.neighbors import BallTree
+import xgboost as xgb
 
-from .location import EARTH_KM, LANDMARKS, RATING_COLS, RATING_GROUPS, location_features, tourist_rating
+from .location import EARTH_KM, PROJECT, RATING, RATING_COLS, location_features, make_tree, tourist_rating
+from .tracking import download_champion
 
-PROJECT = Path(__file__).resolve().parent.parent
-MODELS = PROJECT / "models"
-MARKETS = ["daily", "monthly"]
-
+CAT = ["district", "seller_type"]
 FLAGS = ["is_studio", "kw_furnished", "kw_unfurnished", "kw_new_renovation", "kw_new_building",
          "kw_residential_complex", "kw_brick", "kw_panel", "kw_monolith", "kw_deposit", "kw_no_commission",
          "kw_near_metro", "kw_mountain_view"]
 
-# model features -> one reason a person understands; effects of a group are added up (log scale)
+# 59 features are too many to show, so they are joined into reasons that a person understands
 REASONS = {
     "Size": ["area_m2", "rooms", "is_studio"],
     "Floor": ["floor", "total_floors", "floor_ratio", "is_first_floor", "is_last_floor", "is_highrise"],
@@ -37,7 +33,7 @@ REASONS = {
     "Travel time to the centre": ["pt_center_min", "walk_center_min"],
     "Mountains (Medeu)": ["dist_medeu_km", "car_medeu_min"],
     "Railway station": ["pt_station_min"],
-    "Commute to the business centre": ["pt_business_min", "car_business_min"],
+    "Business centre": ["pt_business_min", "car_business_min"],
     "Furnishing and renovation": ["kw_furnished", "kw_unfurnished", "kw_new_renovation", "kw_new_building",
                                   "kw_residential_complex", "kw_brick", "kw_panel", "kw_monolith",
                                   "kw_mountain_view", "kw_near_metro"],
@@ -45,362 +41,249 @@ REASONS = {
     "Listing and seller": ["n_photos", "desc_len", "seller_type", "is_promoted", "has_label",
                            "listings_in_building", "kw_deposit", "kw_no_commission"],
 }
-FEATURE_TO_REASON = {f: r for r, fs in REASONS.items() for f in fs}
+FLAG_NAMES = {"kw_furnished": "furnished", "kw_unfurnished": "unfurnished", "kw_new_renovation": "new renovation",
+              "kw_new_building": "new building", "kw_residential_complex": "residential complex",
+              "kw_mountain_view": "mountain view"}
+AREA = RATING_COLS + ["district", "dist_center_km", "dist_metro_km", "dist_top_sight_km", "dist_airport_km",
+                      "n_sights_1km", "n_nightlife_1km", "tg_food_1km", "tg_food_rating", "tg_local_food_1km",
+                      "tg_hotels_1km", "pt_center_min", "pt_station_min", "walk_center_min", "car_airport_min",
+                      "car_medeu_min", "pm25_year"]
 
 
-def _clean(v):
-    # json-friendly: numpy -> python, nan -> None
-    if isinstance(v, dict):
-        return {k: _clean(x) for k, x in v.items()}
-    if isinstance(v, (list, tuple)):
-        return [_clean(x) for x in v]
-    if isinstance(v, (np.floating, float)):
-        return None if np.isnan(v) else round(float(v), 4)
-    if isinstance(v, np.integer):
-        return int(v)
-    if isinstance(v, np.bool_):
-        return bool(v)
-    return v
+def show(text, *values):
+    # puts the values into the text, empty if some value is unknown
+    return "" if any(pd.isna(v) for v in values) else text.format(*values)
+
+
+def reason_details(flat):
+    # a short fact about the flat for every reason
+    flags = [name for col, name in FLAG_NAMES.items() if flat[col]]
+    return {
+        "Size": show("{:.0f} m², {:.0f} room(s)", flat["area_m2"], flat["rooms"]),
+        "Floor": show("floor {:.0f} of {:.0f}", flat["floor"], flat["total_floors"]) or "floor unknown",
+        "District": flat["district"],
+        "Position in the city": show("{:.1f} km from the centre", flat["dist_center_km"]),
+        "Metro": show("nearest station {:.1f} km", flat["dist_metro_km"]),
+        "Cafés and local food": show("{:.0f} cafés and restaurants within 1 km, {:.0f} with Kazakh cuisine",
+                                     flat["tg_food_1km"], flat["tg_local_food_1km"]),
+        "Restaurant ratings nearby": show("{:.1f} ★ on average in 2GIS", flat["tg_food_rating"]),
+        "Sights nearby": show("{:.0f} within 1 km, main sights {:.1f} km", flat["n_sights_1km"],
+                              flat["dist_top_sight_km"]),
+        "Tourist area (hotels, bars)": show("{:.0f} hotels and {:.0f} bars within 1 km", flat["tg_hotels_1km"],
+                                            flat["n_nightlife_1km"]),
+        "Malls and parks": show("mall {:.1f} km, park {:.1f} km", flat["dist_mall_km"], flat["dist_park_km"]),
+        "Air quality": show("PM2.5 ≈ {:.0f} µg/m³ (yearly)", flat["pm25_year"]),
+        "Airport": show("{:.0f} min by car", flat["car_airport_min"]),
+        "Travel time to the centre": show("{:.0f} min by public transport", flat["pt_center_min"]),
+        "Mountains (Medeu)": show("{:.0f} min by car", flat["car_medeu_min"]),
+        "Railway station": show("{:.0f} min by public transport", flat["pt_station_min"]),
+        "Business centre": show("Esentai: {:.0f} min by car", flat["car_business_min"]),
+        "Furnishing and renovation": ", ".join(flags) or "nothing special mentioned",
+        "What the description says": "words from the listing text" if pd.notna(flat["text_price"])
+                                     else "no description, a typical one is assumed",
+        "Listing and seller": show("{:.0f} photos, seller: {}", flat["n_photos"], flat["seller_type"]),
+    }
 
 
 class Market:
-    def __init__(self, name, d=None, source="models/"):
-        d = Path(d) if d else MODELS / name           # models/<market>/ or a champion downloaded from MLflow
-        self.name = name
-        self.source = source
-        self.model = joblib.load(d / "model.joblib")
-        self.meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
-        self.listings = pd.read_csv(d / "listings.csv")
-        # description -> text_price (notebook 05); older models have no text.joblib and no text_price feature
-        self.text = (joblib.load(d / "text.joblib")
-                     if (d / "text.joblib").exists() and "text_price" in self.meta["numeric"] else None)
-        self.features = self.meta["numeric"] + self.meta["categorical"]
-        self.q = self.meta["thresholds_log"]
-        geo = self.listings.dropna(subset=["lat", "lon"]).reset_index(drop=True)
-        self.geo = geo
-        self.tree = BallTree(np.radians(geo[["lat", "lon"]].to_numpy()), metric="haversine")
-        # reference values for the model-agnostic explanation (only used if the model is not xgboost)
-        train = self.listings[self.listings["in_training"]]
-        self.reference = {c: (train[c].median() if c not in self.meta["categorical"] else train[c].mode()[0])
-                          for c in self.features}
+    # the model and the listings of one market (daily or monthly)
+    def __init__(self, name):
+        champion = download_champion(name)
+        if champion:
+            folder, version = champion
+            self.source = f"MLflow, version {version}"
+        else:
+            folder, self.source = PROJECT / "models" / name, "models folder"
+        self.model = joblib.load(folder / "model.joblib")
+        self.text = joblib.load(folder / "text.joblib")
+        self.meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+        self.listings = pd.read_csv(folder / "listings.csv")
+        self.on_map = self.listings.dropna(subset=["lat", "lon"]).reset_index(drop=True)
+        self.tree = make_tree(self.on_map)
 
-    # ---------------------------------------------------------------- building a model row for a new listing
     def nearest(self, lat, lon, k):
-        d, idx = self.tree.query(np.radians([[lat, lon]]), k=min(k, len(self.geo)))
-        return self.geo.iloc[idx[0]].assign(distance_km=d[0] * EARTH_KM)
+        dist, idx = self.tree.query(np.radians([[lat, lon]]), k=k)
+        return self.on_map.iloc[idx[0]].assign(distance_km=dist[0] * EARTH_KM)
 
-    def make_row(self, inp):
-        lat, lon = float(inp["lat"]), float(inp["lon"])
-        row = {c: np.nan for c in self.meta["numeric"]}
-        row.update({c: inp.get(c) for c in ["rooms", "area_m2", "floor", "total_floors"]})
-        for c in FLAGS:
-            row[c] = bool(inp.get(c, False))
-        row["is_promoted"], row["has_label"] = False, False
-        for c, v in self.meta["defaults"].items():
-            row[c] = inp.get(c) if inp.get(c) is not None else v
-        fl, tf = row["floor"], row["total_floors"]
-        fl = np.nan if fl is None else float(fl)
-        tf = np.nan if tf is None else float(tf)
-        row["floor"], row["total_floors"] = fl, tf
-        row["floor_ratio"] = fl / tf if tf and not np.isnan(tf) else np.nan
-        row["is_first_floor"] = float(fl == 1) if not np.isnan(fl) else np.nan
-        row["is_last_floor"] = float(fl == tf) if not np.isnan(tf) else np.nan
-        row["is_highrise"] = float(tf >= 9) if not np.isnan(tf) else np.nan
-        row["lat"], row["lon"] = lat, lon
-        loc = location_features([lat], [lon], tourist=any(c.startswith(("n_sights", "dist_top")) for c in
-                                                          self.meta["numeric"]))
-        for c in loc.columns:
-            row[c] = loc[c].iloc[0]
-        near = self.nearest(lat, lon, 8)
-        # elevation: inverse-distance mean of the 8 nearest listings (no internet needed at request time)
-        e = near.dropna(subset=["elevation_m"])
-        if len(e):
-            w = 1 / np.maximum(e["distance_km"].to_numpy(), 0.05) ** 2
-            row["elevation_m"] = float((w * e["elevation_m"]).sum() / w.sum())
-        desc = (inp.get("description") or "").strip()
-        if desc:
-            row["desc_len"] = len(desc)
-        if self.text is not None:
-            # no description given -> missing -> the model uses the typical value (median imputation)
-            row["text_price"] = float(self.text.predict([desc])[0]) if desc else np.nan
-        row["district"] = inp.get("district") or near["district"].mode()[0]
-        row["seller_type"] = inp.get("seller_type") or "owner"
-        df = pd.DataFrame([row])
-        rating = tourist_rating(df)
-        for col in rating.columns:
-            df[col] = rating[col]
-        df["tourist_score"] = df["tourist_rating"] * 10
-        return df
+    def make_flat(self, inp):
+        # one row with all model features for a new flat
+        flat = {c: inp.get(c) for c in ["lat", "lon", "rooms", "area_m2", "floor", "total_floors"]}
+        flat = {c: np.nan if v is None else float(v) for c, v in flat.items()}
+        floor, total = flat["floor"], flat["total_floors"]
+        flat["floor_ratio"] = floor / total
+        flat["is_first_floor"] = np.nan if np.isnan(floor) else float(floor == 1)
+        flat["is_last_floor"] = np.nan if np.isnan(total) else float(floor == total)
+        flat["is_highrise"] = np.nan if np.isnan(total) else float(total >= 9)
+        flat.update({c: bool(inp.get(c)) for c in FLAGS})
+        flat.update(is_promoted=False, has_label=False)
+        flat.update(self.meta["defaults"])
 
-    # ---------------------------------------------------------------- prediction and explanation
-    def fair_log(self, df):
-        return self.model.predict(df[self.features])
+        description = (inp.get("description") or "").strip()
+        flat["text_price"] = np.nan
+        if description:
+            flat["desc_len"] = len(description)
+            flat["text_price"] = self.text.predict([description])[0]
+
+        flat.update(location_features([flat["lat"]], [flat["lon"]]).iloc[0])
+        # elevation and district are taken from the closest listings
+        near = self.nearest(flat["lat"], flat["lon"], 8)
+        weight = 1 / np.maximum(near["distance_km"], 0.05) ** 2
+        flat["elevation_m"] = (weight * near["elevation_m"]).sum() / weight.sum()
+        flat["district"] = inp.get("district") or near["district"].mode()[0]
+        flat["seller_type"] = inp.get("seller_type") or "owner"
+
+        df = pd.DataFrame([flat])
+        return df.join(tourist_rating(df))
+
+    def fair_price(self, df):
+        return float(np.exp(self.model.predict(df[self.meta["numeric"] + CAT])[0]))
+
+    def price_limits(self, fair):
+        # asking prices where the verdict changes
+        return {name: round(fair * np.exp(limit), -1) for name, limit in self.meta["limits"].items()}
 
     def verdict(self, price, fair):
-        r = np.log(price / fair)
-        q = self.q
-        if r <= q["suspicious"]:
+        r, limits = np.log(price / fair), self.meta["limits"]
+        if r <= limits["suspicious"]:
             return "suspicious"
-        if r <= q["good"]:
+        if r <= limits["good"]:
             return "good deal"
-        return "fair price" if r < q["overpriced"] else "overpriced"
-
-    def contributions(self, df):
-        # per-feature effect on log price. xgboost: exact tree shap (pred_contribs), else replace-with-typical
-        pre, reg = self.model.named_steps["pre"], self.model.named_steps["model"]
-        try:
-            import xgboost as xgb
-            if isinstance(reg, xgb.XGBRegressor):
-                xt = pre.transform(df[self.features])
-                c = reg.get_booster().predict(xgb.DMatrix(xt), pred_contribs=True)[0, :-1]
-                out = {}
-                for name, v in zip(pre.get_feature_names_out(), c):
-                    f = name.split("__", 1)[1].replace("missingindicator_", "")
-                    f = next((cat for cat in self.meta["categorical"] if f.startswith(cat + "_")), f)
-                    out[f] = out.get(f, 0.0) + float(v)
-                return out
-        except ImportError:
-            pass
-        base = self.fair_log(df)[0]
-        out = {}
-        for f in self.features:
-            alt = df.copy()
-            alt[f] = self.reference[f]
-            out[f] = float(base - self.fair_log(alt)[0])
-        return out
+        return "fair price" if r < limits["overpriced"] else "overpriced"
 
     def reasons(self, df, top=6):
-        contrib = self.contributions(df)
-        r = df.iloc[0]
-        grouped = {}
-        for f, v in contrib.items():
-            key = FEATURE_TO_REASON.get(f, "Other")
-            grouped[key] = grouped.get(key, 0.0) + v
-        detail = {
-            "Size": f"{r['area_m2']:.0f} m², {r['rooms']:.0f} room(s)",
-            "Floor": (f"floor {r['floor']:.0f} of {r['total_floors']:.0f}"
-                      if pd.notna(r["floor"]) and pd.notna(r["total_floors"]) else "floor unknown"),
-            "District": str(r["district"]),
-            "Position in the city": f"{r['dist_center_km']:.1f} km from the centre",
-            "Metro": f"nearest station {r['dist_metro_km']:.1f} km",
-            "Cafés and local food": self._food_detail(r),
-            "Restaurant ratings nearby": (f"{r['tg_food_rating']:.1f} ★ average of the 10 nearest (2GIS)"
-                                          if pd.notna(r.get("tg_food_rating")) else ""),
-            "Sights nearby": (f"{r['n_sights_1km']:.0f} within 1 km, main sights {r['dist_top_sight_km']:.1f} km"
-                              if "n_sights_1km" in r and pd.notna(r["n_sights_1km"]) else ""),
-            "Tourist area (hotels, bars)": self._hotel_detail(r),
-            "Air quality": f"PM2.5 ≈ {r['pm25_year']:.0f} µg/m³ (yearly)" if pd.notna(r.get("pm25_year")) else "",
-            "Airport": (f"{r['car_airport_min']:.0f} min by car, {r['pt_airport_min']:.0f} min by public transport"
-                        if pd.notna(r.get("car_airport_min")) and pd.notna(r.get("pt_airport_min"))
-                        else f"{r['dist_airport_km']:.0f} km" if pd.notna(r.get("dist_airport_km")) else ""),
-            "Travel time to the centre": (f"{r['pt_center_min']:.0f} min by public transport"
-                                          + (f", {r['walk_center_min']:.0f} min walk"
-                                             if pd.notna(r.get("walk_center_min")) else "")
-                                          if pd.notna(r.get("pt_center_min")) else ""),
-            "Railway station": (f"Almaty-2: {r['pt_station_min']:.0f} min by public transport"
-                                if pd.notna(r.get("pt_station_min")) else ""),
-            "Commute to the business centre": (
-                f"Al-Farabi / Esentai: {r['car_business_min']:.0f} min by car, "
-                f"{r['pt_business_min']:.0f} min by public transport"
-                if all(pd.notna(r.get(c)) for c in ["car_business_min", "pt_business_min"]) else ""),
-            "Mountains (Medeu)": (f"{r['car_medeu_min']:.0f} min by car" if pd.notna(r.get("car_medeu_min"))
-                                  else f"{r['dist_medeu_km']:.0f} km" if pd.notna(r.get("dist_medeu_km")) else ""),
-            "Malls and parks": f"mall {r['dist_mall_km']:.1f} km, park {r['dist_park_km']:.1f} km"
-                               if pd.notna(r.get("dist_mall_km")) else "",
-            "Furnishing and renovation": ", ".join(
-                label for col, label in [("kw_furnished", "furnished"), ("kw_new_renovation", "new renovation"),
-                                         ("kw_new_building", "new building"),
-                                         ("kw_residential_complex", "residential complex"),
-                                         ("kw_mountain_view", "mountain view"), ("kw_unfurnished", "unfurnished")]
-                if bool(r.get(col, False))) or "nothing special mentioned",
-            "What the description says": ("renovation, furniture, view, rules … as written in the listing"
-                                          if pd.notna(r.get("text_price")) else
-                                          "no description given: a typical one is assumed"),
-            "Listing and seller": f"{r['n_photos']:.0f} photos, seller: {r['seller_type']}",
-        }
-        items = sorted(grouped.items(), key=lambda kv: -abs(kv[1]))[:top]
-        return [{"reason": k, "detail": detail.get(k, ""), "effect_pct": round((np.exp(v) - 1) * 100, 1)}
-                for k, v in items]
+        # SHAP values from XGBoost: how much every feature moves log(price)
+        pre, model = self.model.named_steps["pre"], self.model.named_steps["model"]
+        X = pre.transform(df[self.meta["numeric"] + CAT])
+        shap = model.get_booster().predict(xgb.DMatrix(X), pred_contribs=True)[0, :-1]
 
-    @staticmethod
-    def _food_detail(r):
-        if pd.notna(r.get("tg_food_1km")):
-            return (f"{r['tg_food_1km']:.0f} cafés and restaurants within 1 km, "
-                    f"{r.get('tg_local_food_1km', 0):.0f} with Kazakh cuisine (2GIS)")
-        txt = f"{r['n_food_500m']:.0f} cafés within 500 m" if pd.notna(r.get("n_food_500m")) else ""
-        if pd.notna(r.get("n_local_food_1km")):
-            txt += f", {r['n_local_food_1km']:.0f} with local cuisine within 1 km"
-        return txt
+        effect = dict.fromkeys(REASONS, 0)
+        for column, value in zip(pre.get_feature_names_out(), shap):
+            # "num__missingindicator_floor" -> "floor", "cat__district_Медеуский" -> "district"
+            name = column.split("__")[1].replace("missingindicator_", "")
+            for cat in CAT:
+                if name.startswith(cat):
+                    name = cat
+            for reason, features in REASONS.items():
+                if name in features:
+                    effect[reason] += value
 
-    @staticmethod
-    def _hotel_detail(r):
-        if pd.notna(r.get("tg_hotels_1km")):
-            bars = f", {r['n_nightlife_1km']:.0f} bars" if pd.notna(r.get("n_nightlife_1km")) else ""
-            return f"{r['tg_hotels_1km']:.0f} hotels within 1 km (2GIS){bars}"
-        if pd.notna(r.get("n_hotels_1km")):
-            return f"{r['n_hotels_1km']:.0f} hotels, {r['n_nightlife_1km']:.0f} bars within 1 km"
-        return ""
+        details = reason_details(df.iloc[0])
+        biggest = sorted(effect, key=lambda reason: abs(effect[reason]), reverse=True)[:top]
+        return [{"reason": reason, "detail": details[reason],
+                 "effect_pct": round((np.exp(effect[reason]) - 1) * 100, 1)} for reason in biggest]
 
-    # ---------------------------------------------------------------- context for the user
-    def area(self, df):
-        r = df.iloc[0]
-        cols = RATING_COLS + ["tourist_score", "dist_center_km", "dist_metro_km", "n_food_500m", "n_local_food_1km",
-                "n_sights_1km", "n_nightlife_1km", "n_hotels_1km", "dist_top_sight_km", "dist_airport_km",
-                "pm25_year", "elevation_m", "district", "tg_food_1km", "tg_food_rating", "tg_local_food_1km",
-                "tg_hotels_1km", "tg_hotels_rating", "pt_center_min", "pt_airport_min", "car_airport_min",
-                "car_medeu_min", "walk_center_min", "pt_station_min", "pt_business_min",
-                "car_business_min"]
-        return {c: r[c] for c in cols if c in r}
+    def similar(self, flat, k=5):
+        # the closest listings with the same number of rooms
+        near = self.nearest(flat["lat"], flat["lon"], 300)
+        near = near[near["in_training"] & (near["listing_id"] != flat.get("listing_id"))]
+        same_rooms = near[(near["rooms"] == flat["rooms"]) & (near["distance_km"] < 3)]
+        if len(same_rooms) < k:
+            same_rooms = near[(near["rooms"] - flat["rooms"]).abs() <= 1]
+        cols = ["url", "title", "price", "fair_price", "verdict", "distance_km"]
+        return same_rooms.head(k)[cols].to_dict("records")
 
-    def comparables(self, lat, lon, rooms, exclude_id=None, k=5):
-        near = self.nearest(lat, lon, 300)
-        near = near[near["in_training"] & (near["listing_id"] != exclude_id)]
-        same = near[near["rooms"] == rooms]
-        pick = (same if len(same[same["distance_km"] < 3]) >= k else
-                near[(near["rooms"] - rooms).abs() <= 1]).head(k)
-        cols = ["listing_id", "url", "title", "district", "address", "price", "fair_price", "vs_fair_pct",
-                "verdict", "distance_km", "lat", "lon"]
-        return pick[cols].to_dict("records")
-
-    def range(self, fair):
-        return fair * np.exp(self.q["good"]), fair * np.exp(self.q["overpriced"])
-
-    def bands(self, fair):
-        # asking prices where the verdict changes (for the price bar in the app)
-        return {k: round(float(fair * np.exp(v)), -1) for k, v in self.q.items()}
-
-    def reliability(self, r, has_text):
-        # typical error for similar flats, measured out-of-fold in src/train.py, plus what is missing
-        by_rooms = self.meta.get("oof_mape_by_rooms", {})
-        by_district = self.meta.get("oof_mape_by_district", {})
-        rooms = r.get("rooms")
-        key = "4+" if pd.notna(rooms) and rooms >= 4 else str(int(rooms)) if pd.notna(rooms) else "1"
-        err = by_rooms.get(key, self.meta["test_scores"]["MAPE %"])
+    def how_sure(self, flat):
+        # the usual error for flats like this one
+        rooms = "4+" if flat["rooms"] >= 4 else str(int(flat["rooms"]))
+        error = self.meta["error_by_rooms"][rooms]
         notes = []
-        if key in ("3", "4+"):
-            notes.append(f"Big flats are harder to price: for {'3-room' if key == '3' else '4+ room'} flats the model is off by about "
-                         f"{err:.0f}% on average.")
-        d_err = by_district.get(str(r.get("district")))
-        if d_err and d_err > err + 3:
-            notes.append(f"In this district ({r.get('district')}) the typical error is higher: about {d_err:.0f}%.")
-            err = max(err, d_err)
-        if str(r.get("district")) == "unknown":
-            notes.append("The district is unknown, so the location is less certain.")
-        if r.get("geo_precision") == "district":
-            notes.append("The address was only found to the district, not the building.")
-        if not has_text and self.text is not None:
-            notes.append("No description given: adding the listing text makes the estimate a bit more accurate.")
-        level = "high" if err <= 15 else "medium" if err <= 22 else "low"
-        return {"level": level, "typical_error_pct": round(float(err), 1), "notes": notes}
+        if flat["rooms"] >= 3:
+            notes.append("Big flats are harder to price.")
+        district_error = self.meta["error_by_district"].get(flat["district"], 0)
+        if district_error > error + 3:
+            error = district_error
+            notes.append(f"In this district ({flat['district']}) the error is higher than usual.")
+        if pd.isna(flat["text_price"]):
+            notes.append("With the listing text the estimate would be more accurate.")
+        level = "high" if error <= 15 else "medium" if error <= 22 else "low"
+        return {"level": level, "typical_error_pct": error, "notes": notes}
 
 
 class Engine:
-    def __init__(self, dirs=None):
-        # dirs: {market: (folder, mlflow version)} from src/tracking.fetch_champions; other markets use models/
-        dirs = dirs or {}
-        self.markets = {}
-        for m in MARKETS:
-            if m in dirs:
-                self.markets[m] = Market(m, dirs[m][0], source=f"MLflow {m} v{dirs[m][1]}")
-            elif (MODELS / m / "model.joblib").exists():
-                self.markets[m] = Market(m)
-        if not self.markets:
-            raise RuntimeError("No models found in models/. Run: python src/train.py")
+    def __init__(self):
+        self.markets = {name: Market(name) for name in ["daily", "monthly"]}
 
     def info(self):
-        keep = ["unit", "snapshot", "trained_at", "model", "n_train", "n_buildings", "thresholds_pct",
-                "test_scores", "oof_scores", "verdict_counts", "tourist_features", "districts"]
-        out = {m: {k: mk.meta.get(k) for k in keep} for m, mk in self.markets.items()}
-        for m, mk in self.markets.items():
-            out[m]["price_range"] = [float(mk.listings["price"].quantile(q)) for q in (0.02, 0.98)]
-            out[m]["source"] = mk.source
-        out["rating_parts"] = {k: {"label": RATING_LABELS[k], "weight": RATING_WEIGHTS[k]} for k in RATING_LABELS}
-        return _clean(out)
+        out = {}
+        for name, market in self.markets.items():
+            keys = ["unit", "snapshot", "trained_at", "n_train", "n_buildings", "limits_pct", "test_scores",
+                    "districts"]
+            out[name] = {k: market.meta[k] for k in keys}
+            out[name]["price_range"] = market.listings["price"].quantile([0.02, 0.98]).tolist()
+            out[name]["source"] = market.source
+        out["rating_parts"] = {part: {"label": label, "weight": weight}
+                               for part, (label, weight, features) in RATING.items()}
+        return out
 
-    def find_listing(self, url_or_id):
-        m = re.search(r"(\d{6,})", str(url_or_id))
-        if not m:
-            return None, None
-        lid = int(m.group(1))
-        for name, mk in self.markets.items():
-            hit = mk.listings[mk.listings["listing_id"] == lid]
-            if len(hit):
-                return name, hit.iloc[[0]].reset_index(drop=True)
+    def find_listing(self, url):
+        # a listing from our dataset by its link or id
+        number = re.search(r"\d{6,}", str(url))
+        for name, market in self.markets.items():
+            if number:
+                row = market.listings[market.listings["listing_id"] == int(number.group())]
+                if len(row):
+                    return name, row
         return None, None
 
-    def evaluate(self, market, inp=None, listing=None):
-        # inp: dict from the form (needs lat, lon); listing: a row from listings.csv (link lookup)
-        mk = self.markets[market]
-        known = listing is not None
-        df = listing.copy() if known else mk.make_row(inp)
-        if known:
-            if "tourist_rating" not in df.columns or df["tourist_rating"].isna().all():
-                rating = tourist_rating(df)
-                for col in rating.columns:
-                    df[col] = rating[col]
-            fair = float(df["fair_price"].iloc[0])           # out-of-fold: the model never saw this listing
-            price = float(df["price"].iloc[0])
-        else:
-            fair = float(np.exp(mk.fair_log(df)[0]))
-            price = inp.get("price")
-        lo, hi = mk.range(fair)
-        r0 = df.iloc[0]
-        has_text = (pd.notna(r0.get("text_price")) if known else bool((inp.get("description") or "").strip()))
+    def evaluate(self, market, inp):
+        # a new flat from the form or from pasted text
+        m = self.markets[market]
+        df = m.make_flat(inp)
+        return self.result(market, df, m.fair_price(df), inp.get("price"))
+
+    def evaluate_listing(self, market, row):
+        # a listing from the dataset: its fair price was calculated without this building (src/train.py)
+        flat = row.iloc[0]
+        res = self.result(market, row, flat["fair_price"], flat["price"])
+        res["listing"] = {c: flat[c] for c in ["url", "title", "address"]}
+        return res
+
+    def result(self, market, df, fair, price):
+        m = self.markets[market]
+        flat = df.iloc[0]
         res = {
-            "market": market, "unit": mk.meta["unit"],
-            "fair_price": round(fair, -1), "fair_range": [round(lo, -1), round(hi, -1)],
-            "bands": mk.bands(fair),
-            "reliability": mk.reliability(r0, has_text),
+            "market": market,
+            "fair_price": round(fair, -1),
+            "limits": m.price_limits(fair),
             "price": price,
-            "verdict": mk.verdict(price, fair) if price else None,
+            "verdict": m.verdict(price, fair) if price else None,
             "vs_fair_pct": round((price / fair - 1) * 100, 1) if price else None,
-            "reasons": mk.reasons(df),
-            "area": mk.area(df),
-            "comparables": (mk.comparables(r0["lat"], r0["lon"], r0["rooms"],
-                                           exclude_id=r0.get("listing_id")) if pd.notna(r0["lat"]) else []),
-            "listing": ({c: r0[c] for c in ["listing_id", "url", "title", "address"] if c in r0} if known else None),
+            "how_sure": m.how_sure(flat),
+            "reasons": m.reasons(df),
+            "area": {c: flat[c] for c in AREA},
+            "similar": [],
         }
-        # the same flat in the other market: how many nights of daily rent equal one month of monthly rent
-        other = "monthly" if market == "daily" else "daily"
-        if other in self.markets and pd.notna(r0["lat"]):
-            om = self.markets[other]
-            o_inp = {c: r0[c] for c in ["lat", "lon", "rooms", "area_m2", "floor", "total_floors", "district"]}
-            o_inp.update({c: bool(r0[c]) for c in FLAGS if c in r0})
-            if isinstance(r0.get("description"), str):
-                o_inp["description"] = r0["description"]
-            o_fair = float(np.exp(om.fair_log(om.make_row(o_inp))[0]))
-            nightly, monthly = (fair, o_fair) if market == "daily" else (o_fair, fair)
-            res["other_market"] = {"market": other, "fair_price": round(o_fair, -1),
-                                   "nights_to_match_month": round(monthly / nightly, 1)}
-        return _clean(res)
+        if pd.notna(flat["lat"]):
+            res["similar"] = m.similar(flat)
+            # the same flat in the other market
+            other = "monthly" if market == "daily" else "daily"
+            other_market = self.markets[other]
+            same = {c: v for c, v in flat.items() if pd.notna(v) and c in
+                    ["lat", "lon", "rooms", "area_m2", "floor", "total_floors", "district", "description"] + FLAGS}
+            other_fair = other_market.fair_price(other_market.make_flat(same))
+            nightly, monthly = (fair, other_fair) if market == "daily" else (other_fair, fair)
+            res["other_market"] = {"market": other, "fair_price": round(other_fair, -1),
+                                   "nights_in_month_price": round(monthly / nightly, 1)}
+        return res
 
-    def owner(self, inp, occupancy=0.6, nights_per_month=30):
-        # daily vs monthly for an owner: expected daily income at an occupancy vs the fair monthly rent
-        d = self.markets["daily"]
-        m = self.markets["monthly"]
-        nightly = float(np.exp(d.fair_log(d.make_row(inp))[0]))
-        monthly = float(np.exp(m.fair_log(m.make_row(inp))[0]))
-        daily_income = nightly * nights_per_month * occupancy
-        return _clean({
-            "fair_nightly": round(nightly, -1), "fair_monthly": round(monthly, -1),
-            "occupancy": occupancy, "daily_income_month": round(daily_income, -1),
-            "break_even_occupancy": round(monthly / (nightly * nights_per_month), 3),
-            # what to ask: below the "good deal" line it books fast, above "overpriced" it looks expensive
-            "ask_nightly": d.bands(nightly), "ask_monthly": m.bands(monthly),
-            "better": "daily" if daily_income > monthly else "monthly",
-            "difference_month": round(daily_income - monthly, -1),
-            "note": "Daily income is before cleaning, utilities, platform fees and the owner's time.",
-        })
+    def owner(self, inp, occupancy):
+        # what is better for an owner: rent by the night or by the month
+        daily, monthly = self.markets["daily"], self.markets["monthly"]
+        night_price = daily.fair_price(daily.make_flat(inp))
+        month_price = monthly.fair_price(monthly.make_flat(inp))
+        daily_income = night_price * 30 * occupancy
+        return {
+            "fair_nightly": round(night_price, -1),
+            "fair_monthly": round(month_price, -1),
+            "daily_income": round(daily_income, -1),
+            "better": "daily" if daily_income > month_price else "monthly",
+            "difference": round(abs(daily_income - month_price), -1),
+            "break_even": round(month_price / (night_price * 30), 3),
+            "limits_nightly": daily.price_limits(night_price),
+            "limits_monthly": monthly.price_limits(month_price),
+        }
 
-    def map_points(self, market, verdict=None, limit=10000):
-        df = self.markets[market].listings.dropna(subset=["lat", "lon"])
-        if verdict:
-            df = df[df["verdict"] == verdict]
-        cols = ["listing_id", "url", "title", "district", "address", "price", "fair_price", "vs_fair_pct", "verdict",
-                "lat", "lon", "rooms", "area_m2", "floor", "total_floors", "n_photos"] + RATING_COLS
-        return _clean(df[[c for c in cols if c in df.columns]].head(limit).to_dict("records"))
-
-
-LANDMARK_NAMES = {k: v[0] for k, v in LANDMARKS.items()}
-RATING_LABELS = {f"tr_{g}": spec["label"] for g, spec in RATING_GROUPS.items()}
-RATING_WEIGHTS = {f"tr_{g}": spec["weight"] for g, spec in RATING_GROUPS.items()}
+    def map_points(self, market):
+        cols = ["url", "title", "district", "price", "fair_price", "vs_fair_pct", "verdict", "lat", "lon", "rooms",
+                "area_m2", "tourist_rating"]
+        return self.markets[market].on_map[cols].to_dict("records")

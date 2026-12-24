@@ -11,7 +11,7 @@ from pathlib import Path
 import pandas as pd
 import requests
 
-USER_AGENT = "almaty-housing-student-project (ansar.anas.2005@gmail.com)"
+USER_AGENT = "rentscope-almaty-student-project"
 CACHE_FILE = Path(__file__).resolve().parent.parent / "geocode_cache.json"
 URL = "https://nominatim.openstreetmap.org/search"
 # rough box around Almaty, so results from other cities are rejected

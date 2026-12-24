@@ -11,7 +11,7 @@ COPY data/external/ data/external/
 COPY data/results/daily/best_params.json data/results/daily/best_params.json
 COPY data/results/monthly/best_params.json data/results/monthly/best_params.json
 # train inside the image: the saved model always matches the installed scikit-learn / xgboost
-RUN python src/train.py --no-compare
+RUN python src/train.py
 EXPOSE 8000
 HEALTHCHECK --interval=15s --timeout=5s --start-period=20s \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/')" || exit 1
