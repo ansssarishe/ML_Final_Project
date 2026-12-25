@@ -2,7 +2,7 @@
 # usage: python train.py
 #
 # saves into models/daily/ and models/monthly/:
-#   model.joblib   preprocessing + XGBoost with the best parameters from notebook 03
+#   model.joblib   preprocessing + XGBoost with the best parameters from notebook 2
 #   text.joblib    TF-IDF + Ridge for the description
 #   listings.csv   all listings with fair price and verdict (for the map)
 #   meta.json      features, thresholds and scores

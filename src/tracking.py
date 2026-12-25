@@ -45,6 +45,7 @@ def log_model(group, folder, params, meta):
         mlflow.log_param("n_train", meta["n_train"])
         mlflow.log_metric("test_mape", mape)
         mlflow.log_metric("test_mae", meta["test_scores"]["MAE ₸"])
+        mlflow.log_metric("test_rmse", meta["test_scores"]["RMSE ₸"])
         mlflow.log_metric("test_r2_log", meta["test_scores"]["R² (log)"])
         for k, v in meta["limits_pct"].items():
             mlflow.log_metric(f"limit_{k}_pct", v)

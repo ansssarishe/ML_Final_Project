@@ -14,5 +14,6 @@ fastapi
 uvicorn[standard]
 streamlit
 altair
-pydeck
+folium==0.20.0     # clicks on the dots do not work in 1.0.0
+streamlit-folium
 mlflow==3.18.0     # optional: experiment tracking + model registry (run.py starts the server)

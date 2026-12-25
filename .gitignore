@@ -1,22 +1,31 @@
 # secrets
 .env
+.env.*
 
-# raw saved Krisha pages: large (~300 MB) and contain Krisha's page tokens; parsed CSVs are committed instead
-data/raw_pages/
-
-# python / jupyter / os
+# python, jupyter, virtual environments
 __pycache__/
 *.pyc
 .ipynb_checkpoints/
+.venv/
+venv/
+
+# system and editor files
 .DS_Store
 .idea/
-.venv/
+.vscode/
+*.log
 
-# trained models: made by src/train.py (and inside the docker image)
-models/
+# saved Krisha pages, too big (300 MB)
+data/raw_pages/
 
-# raw 2GIS API answers (collect/twogis.py); only derived twogis_grid.csv / twogis_geocode.json are used
+# raw answers of the 2GIS API
 data/external/2gis_raw/
 
-# MLflow tracking database, logged artifacts and downloaded champion models (python run.py)
+# trained models, made by train.py
+models/
+
+# MLflow database and files
 mlflow_data/
+
+# report and slides are kept outside the repo
+report/

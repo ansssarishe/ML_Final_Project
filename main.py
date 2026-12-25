@@ -1,5 +1,5 @@
 # RentScope api: fair price and verdict for a flat in Almaty
-# run: uvicorn api.main:app --port 8000      docs: http://localhost:8000/docs
+# run: uvicorn main:app --port 8000      docs: http://localhost:8000/docs
 import os
 from typing import Literal, Optional
 

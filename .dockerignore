@@ -1,15 +1,34 @@
-.git
-.venv
+# secrets
 .env
-**/__pycache__
-**/.ipynb_checkpoints
-.DS_Store
-.idea
-data/raw_pages
-data/processed
-notebooks
-test
-models
+.env.*
+
+# not needed in the images
+.git
+.gitignore
+.dockerignore
+README.md
+notebooks/
+collect/
+report/
+*.log
+
+# python, system and editor files
+**/__pycache__/
+**/*.pyc
+**/.ipynb_checkpoints/
+**/.DS_Store
+.venv/
+venv/
+.idea/
+.vscode/
+
+# data that the app does not use
+data/raw_pages/
+data/processed/
+data/results/figures/
+data/external/2gis_raw/
 data/external/geocode_cache.json
-data/external/2gis_raw
-mlflow_data
+
+# models are trained inside the image
+models/
+mlflow_data/

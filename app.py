@@ -3,10 +3,13 @@
 import os
 
 import altair as alt
+import folium
+import numpy as np
 import pandas as pd
-import pydeck as pdk
 import requests
 import streamlit as st
+from folium.utilities import JsCode
+from streamlit_folium import st_folium
 
 API = os.environ.get("API_URL", "http://localhost:8000")
 MARKETS = {"daily": "Tourist stay (per night)", "monthly": "Long-term rent (per month)"}
@@ -191,20 +194,52 @@ def show_result(res):
 
 # ---------- tab 1: map ----------
 def rgb(color):
-    return [int(color[i:i + 2], 16) for i in (1, 3, 5)] + [200]
+    return [int(color[i:i + 2], 16) for i in (1, 3, 5)]
 
 
 def mix(color1, color2, t):
     # color between color1 (t = 0) and color2 (t = 1)
-    return [int(a + (b - a) * t) for a, b in zip(rgb(color1), rgb(color2))]
+    r, g, b = [int(a + (b - a) * t) for a, b in zip(rgb(color1), rgb(color2))]
+    return f"rgb({r},{g},{b})"
 
 
 def rating_color(x):
     if pd.isna(x):
-        return [150, 150, 150, 120]
+        return "#969696"
     if x < 5:
         return mix("#d73027", "#fee08b", x / 5)
     return mix("#fee08b", "#1a9850", (x - 5) / 5)
+
+
+def spread(points):
+    # many listings have the same coordinates (one building or street), so we put them in a small spiral,
+    # 8 m between the dots, otherwise only the top one can be clicked
+    n = points.groupby(["lat", "lon"]).cumcount()
+    radius, angle = 8 * np.sqrt(n), n * 2.4
+    lat = points["lat"] + radius * np.sin(angle) / 111000
+    lon = points["lon"] + radius * np.cos(angle) / 81000
+    return points.assign(lat=lat, lon=lon)
+
+
+def listings_layer(df):
+    # the dots: details when the mouse is over a dot, a click opens the listing on Krisha
+    features = [{"type": "Feature",
+                 "geometry": {"type": "Point", "coordinates": [row.lon, row.lat]},
+                 "properties": {"url": row.url, "color": row.color, "text": (
+                     f"<b>{row.title}</b><br>{row.district}<br>{money(row.price)}, fair {money(row.fair_price)}<br>"
+                     f"{row.verdict}, tourist rating {'—' if pd.isna(row.tourist_rating) else row.tourist_rating}")}}
+                for row in df.itertuples()]
+    layer = folium.FeatureGroup(name="listings")
+    if features:
+        folium.GeoJson(
+            {"type": "FeatureCollection", "features": features},
+            marker=folium.CircleMarker(radius=5, weight=0, fill=True, fill_opacity=0.8),
+            style_function=lambda f: {"fillColor": f["properties"]["color"]},
+            tooltip=folium.GeoJsonTooltip(fields=["text"], labels=False),
+            on_each_feature=JsCode(
+                "function(f, dot) {dot.on('click', function() {window.open(f.properties.url, '_blank')})}"),
+        ).add_to(layer)
+    return layer
 
 
 def open_listing(source, url):
@@ -220,7 +255,7 @@ def map_tab():
     color_by = c2.radio("Colour dots by", ["Verdict", "Tourist rating", "Price per m²"])
     verdicts = c3.multiselect("Show verdicts", list(COLORS), default=list(COLORS))
 
-    points = map_points(market)
+    points = spread(map_points(market))
     low, high = [int(x) for x in model_info()[market]["price_range"]]
     c1, c2, c3 = st.columns([3, 2, 2])
     price = c1.slider(f"Price, ₸{UNIT[market]}", low, high, (low, high), step=1000 if market == "daily" else 10000,
@@ -237,10 +272,11 @@ def map_tab():
         df = df[df["price"] <= price[1]]
     df = df[df["rooms"].map(lambda r: "4+" if r >= 4 else str(int(r))).isin(rooms)]
     df = df[df["tourist_rating"].fillna(0) >= min_rating].copy()
-    st.caption(f"{number(len(df))} of {number(len(points))} listings, click a dot to open the listing below")
+    st.caption(f"{number(len(df))} of {number(len(points))} listings, click a dot to open the listing on Krisha, "
+               "our price check appears below the map")
 
     if color_by == "Verdict":
-        df["color"] = df["verdict"].map(COLORS).map(rgb)
+        df["color"] = df["verdict"].map(COLORS)
         legend = COLORS
     elif color_by == "Tourist rating":
         df["color"] = df["tourist_rating"].map(rating_color)
@@ -249,25 +285,14 @@ def map_tab():
         rank = (points["price"] / points["area_m2"]).rank(pct=True)
         df["color"] = [mix("#c6dbef", "#08306b", rank[i]) for i in df.index]
         legend = {"cheap per m²": "#c6dbef", "expensive per m²": "#08306b"}
-    df["price_text"] = df["price"].map(money)
-    df["fair_text"] = df["fair_price"].map(money)
-    df["rating_text"] = df["tourist_rating"].map(lambda x: "—" if pd.isna(x) else str(x))
 
-    columns = ["url", "title", "district", "lat", "lon", "color", "verdict", "price_text", "fair_text",
-               "rating_text"]
-    layer = pdk.Layer("ScatterplotLayer", data=df[columns].fillna(""), id="listings", get_position="[lon, lat]",
-                      get_fill_color="color", get_radius=40, radius_min_pixels=3, radius_max_pixels=14,
-                      pickable=True, auto_highlight=True)
-    deck = pdk.Deck(
-        layers=[layer], map_provider="carto", map_style="light",
-        initial_view_state=pdk.ViewState(latitude=43.245, longitude=76.92, zoom=11.2),
-        views=[pdk.View(type="MapView", controller={"scrollZoom": False})],     # the wheel scrolls the page
-        tooltip={"html": "<b>{title}</b><br/>{district}<br/>{price_text}, fair {fair_text}"
-                         "<br/>{verdict}, tourist rating {rating_text}"})
-    event = st.pydeck_chart(deck, on_select="rerun", selection_mode="single-object", key=f"map_{market}")
-    clicked = event.selection.get("objects", {}).get("listings")
-    if clicked:
-        open_listing("map_click", clicked[0]["url"])
+    city = folium.Map(location=[43.245, 76.92], zoom_start=12, tiles=None, prefer_canvas=True,
+                      inertia_max_speed=500)     # a fast drag does not throw the map out of the city
+    folium.TileLayer("OpenStreetMap", opacity=0.6).add_to(city)     # pale background, so the dots are visible
+    event = st_folium(city, feature_group_to_add=listings_layer(df), returned_objects=["last_active_drawing"],
+                      height=520, use_container_width=True, key=f"map_{market}")
+    if event["last_active_drawing"]:
+        open_listing("map_click", event["last_active_drawing"]["properties"]["url"])
     st.caption(" · ".join(f"<span style='color:{c}'>●</span> {name}" for name, c in legend.items()),
                unsafe_allow_html=True)
 

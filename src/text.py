@@ -1,4 +1,4 @@
-# the listing description as one feature for XGBoost (tested in notebook 05)
+# the listing description as one feature for XGBoost (tested in notebook 4)
 # TF-IDF + Ridge predict log(price) only from the text, and this prediction becomes the feature text_price
 # important: text_price of a training listing has to come from a text model that did not see its building,
 # otherwise the price would leak into the feature

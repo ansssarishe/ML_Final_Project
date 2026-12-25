@@ -35,7 +35,7 @@ TWOGIS = ["tg_food_1km", "tg_food_rating", "tg_food_reviews", "tg_local_food_1km
           "car_airport_min", "car_medeu_min", "car_business_min", "walk_center_min"]
 
 CARD = CARD_NUM + CARD_BOOL
-ALL_NUM = CARD + LOCATION + AIR                # used to compare the models in notebooks 02 and 03
+ALL_NUM = CARD + LOCATION + AIR                # used to compare the models in notebooks 1 and 2
 FINAL_NUM = ALL_NUM + TOURIST + TWOGIS         # used in the final model (+ text_price, see src/text.py)
 
 FEATURE_SETS = {
@@ -48,7 +48,7 @@ FEATURE_SETS = {
     "card + location + PM2.5 + tourist + 2GIS": FINAL_NUM,
 }
 
-# very skewed columns, they get a log before scaling (notebook 02)
+# very skewed columns, they get a log before scaling (notebook 1)
 SKEWED = ["area_m2", "dist_center_km", "dist_metro_km", "dist_mall_km", "dist_park_km", "n_food_500m",
           "listings_in_building", "n_photos", "n_sights_1km", "n_local_food_1km", "n_nightlife_1km",
           "n_hotels_1km", "dist_top_sight_km", "tg_food_1km", "tg_food_reviews", "tg_local_food_1km",
@@ -102,8 +102,11 @@ def percent_error(y_log, pred_log):
 def scores(y_log, pred_log):
     price, pred = np.exp(y_log), np.exp(pred_log)
     error = percent_error(y_log, pred_log)
+    mse = ((pred - price) ** 2).mean()
     return {
         "MAE ₸": np.abs(pred - price).mean(),
+        "MSE ₸²": mse,
+        "RMSE ₸": np.sqrt(mse),
         "MedAE ₸": np.median(np.abs(pred - price)),
         "MAPE %": error.mean(),
         "within 10 %": (error <= 10).mean() * 100,
