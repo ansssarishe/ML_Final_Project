@@ -1,4 +1,4 @@
-# starts everything without docker: MLflow, the api and the app
+# starts everything without docker: MLflow, the API and the app
 # usage: python run.py       app: http://localhost:8501   api: http://localhost:8000/docs   MLflow: http://localhost:5050
 import os
 import subprocess

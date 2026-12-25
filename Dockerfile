@@ -1,3 +1,4 @@
+# image for the API
 FROM python:3.12-slim
 # libgomp1 is needed by xgboost
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1

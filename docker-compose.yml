@@ -1,4 +1,4 @@
-# docker compose up --build
+# run with: docker compose up --build
 # app: http://localhost:8501   api: http://localhost:8000/docs
 services:
   api:
